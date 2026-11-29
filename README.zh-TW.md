@@ -37,14 +37,14 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 ## 📸 介面預覽
 
-以下截圖基於 Windows 平台 **0.3.1** 版本，使用虛擬裝置與模擬資料產生（保留完整標題列，軟體預設跟隨系統主題）。重新產生整套截圖見 [開發展示工具](docs/zh-TW/DEVELOPMENT.md#開發展示工具)。
+以下截圖基於 Windows 平台 **0.3.2** 版本，使用虛擬裝置與模擬資料產生（保留完整標題列，軟體預設跟隨系統主題）。重新產生整套截圖見 [開發展示工具](docs/zh-TW/DEVELOPMENT.md#開發展示工具)。
 
 | 淺色主題 | 深色主題 |
 | :---: | :---: |
 | <img src="docs/screenshots/zh-TW/light-record.png" alt="監控工作區（淺色）：即時讀數卡片、8 通道圖表、時間線導航器" /><br><sub>**監控** · 即時讀數卡 / 8 通道 4 軸圖表 / 時間線導航器</sub> | <img src="docs/screenshots/zh-TW/dark-record.png" alt="監控工作區（深色）" /><br><sub>**監控** · 深色主題</sub> |
 | <img src="docs/screenshots/zh-TW/light-pd.png" alt="PD 分析工作區（淺色）：報文清單與逐欄位解碼樹" /><br><sub>**PD 分析** · 報文清單 / PDO 速覽 / 逐欄位解碼</sub> | <img src="docs/screenshots/zh-TW/dark-pd.png" alt="PD 分析工作區（深色）" /><br><sub>**PD 分析** · 深色主題</sub> |
 | <img src="docs/screenshots/zh-TW/light-trigger.png" alt="協定控制工作區（淺色）：PDM、PDO 清單與偵測記錄" /><br><sub>**協定控制** · PDM / PDO / 協定偵測與電壓觸發</sub> | <img src="docs/screenshots/zh-TW/dark-trigger.png" alt="協定控制工作區（深色）" /><br><sub>**協定控制** · 深色主題</sub> |
-| <img src="docs/screenshots/zh-TW/light-settings.png" alt="設定頁（淺色）：固定目錄、主題、自訂背景圖片與語言、圖表與記錄" /><br><sub>**設定** · 主題 / 持久化自訂背景 / 語言 / 圖表與記錄</sub> | <img src="docs/screenshots/zh-TW/dark-settings.png" alt="設定頁（深色）" /><br><sub>**設定** · 深色主題</sub> |
+| <img src="docs/screenshots/zh-TW/light-settings.png" alt="淺色設定頁，包含固定目錄、外觀選項與字型即時預覽" /><br><sub>**設定** · 主題 / 自訂背景 / 語言 / 字型預覽</sub> | <img src="docs/screenshots/zh-TW/dark-settings.png" alt="設定頁（深色）" /><br><sub>**設定** · 深色主題</sub> |
 | <img src="docs/screenshots/zh-TW/light-detection.png" alt="協定偵測（淺色主題）" /><br><sub>**協定偵測** · 逐協定狀態 / 電壓檔位 / 獨立依據</sub> | <img src="docs/screenshots/zh-TW/dark-detection.png" alt="協定偵測（深色主題）" /><br><sub>**協定偵測** · 深色主題</sub> |
 
 ### 報告樣式

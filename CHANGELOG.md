@@ -15,6 +15,10 @@ Link to this index for the full history, or directly to a version's `en.md` / `z
 
 [简体中文草稿](changelog/unreleased/zh-CN.md) · [English draft](changelog/unreleased/en.md)
 
+## [0.3.2] - 2026-11-29
+
+[English](changelog/0.3.2/en.md) · [简体中文](changelog/0.3.2/zh-CN.md)
+
 ## [0.3.1] - 2026-11-26
 
 [English](changelog/0.3.1/en.md) · [简体中文](changelog/0.3.1/zh-CN.md)

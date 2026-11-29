@@ -255,6 +255,8 @@ Open via the title-bar gear (`⌘,` or Settings… on macOS). Wide windows pin n
 | `Background image blur` | 0–40 px, default 14 px (0 px sharp) |
 | `UI scale` | 50–200%, default 100%, applied on release; lower if controls feel crowded |
 
+Open either font menu and type part of a localized name or font family to filter the list. Use the arrow keys to move through the results, `Enter` to select, or `Esc` to close.
+
 Language switches take effect immediately without losing recordings or connections; see [Language selection](DEVELOPMENT.md#language-selection) for locale rules and Linux launch examples.
 
 ### Charts & recording

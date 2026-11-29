@@ -284,8 +284,8 @@ try {
       }
       await page.setViewportSize({ width, height });
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-      await page.locator('#km-log-command-filter').selectOption('pd_req');
-      await page.locator('#km-log-status-filter').selectOption('success');
+      await page.locator('#km-log-command-filter').selectOption('pd_req', { force: true });
+      await page.locator('#km-log-status-filter').selectOption('success', { force: true });
       await page.locator('#km-log-text-filter').fill('12.00V');
       assert.equal(await page.locator('#km-history-list .trigger-history-item').count(), 1);
       const contextCalls = await page.evaluate(() => window.__SHOWCASE__.diagnostics().triggerCalls);
@@ -304,18 +304,18 @@ try {
       await page.locator('#btn-km-log-export').click();
       assert.match(await page.evaluate(() => window.__SHOWCASE__.diagnostics().lastTextExport), /PDO #3: 12\.00V/);
 
-      await page.locator('#km-log-command-filter').selectOption('');
-      await page.locator('#km-log-status-filter').selectOption('');
+      await page.locator('#km-log-command-filter').selectOption('', { force: true });
+      await page.locator('#km-log-status-filter').selectOption('', { force: true });
       await page.locator('details.trigger-advanced > summary').click();
       await page.evaluate(() => window.__SHOWCASE__.failNextTrigger());
       await page.locator('#btn-km-pd-cmd').click();
       await page.waitForFunction(() => document.getElementById('btn-km-cancel').hidden);
-      await page.locator('#km-log-command-filter').selectOption('pd_cmd');
-      await page.locator('#km-log-status-filter').selectOption('failure');
+      await page.locator('#km-log-command-filter').selectOption('pd_cmd', { force: true });
+      await page.locator('#km-log-status-filter').selectOption('failure', { force: true });
       assert.equal(await page.locator('#km-history-list .trigger-history-item.is-failure').count(), 1);
 
-      await page.locator('#km-log-command-filter').selectOption('');
-      await page.locator('#km-log-status-filter').selectOption('');
+      await page.locator('#km-log-command-filter').selectOption('', { force: true });
+      await page.locator('#km-log-status-filter').selectOption('', { force: true });
       await page.evaluate(() => window.__SHOWCASE__.setTriggerDelay(250));
       await page.locator('#btn-km-reset').click();
       await page.locator('#btn-km-cancel:not([hidden])').waitFor();
@@ -325,8 +325,8 @@ try {
       await page.locator('#btn-km-cancel').click();
       await page.waitForFunction(() => document.getElementById('btn-km-cancel').hidden);
       await page.evaluate(() => window.__SHOWCASE__.resetTriggerDelay());
-      await page.locator('#km-log-command-filter').selectOption('reset');
-      await page.locator('#km-log-status-filter').selectOption('cancelled');
+      await page.locator('#km-log-command-filter').selectOption('reset', { force: true });
+      await page.locator('#km-log-status-filter').selectOption('cancelled', { force: true });
       assert.equal(await page.locator('#km-history-list .trigger-history-item.is-cancelled').count(), 1);
       await page.locator('#btn-km-mode-trigger').click();
       await page.locator('#btn-settings-tab').click();

@@ -37,14 +37,14 @@ Besides voltage, current, power, and temperature, laPower records **D+ / D− / 
 
 ## 📸 Interface preview
 
-Screenshots below show version **0.3.1** on Windows using simulated devices and data (retaining the full title bar; the app follows the system theme by default). See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
+Screenshots below show version **0.3.2** on Windows using simulated devices and data (retaining the full title bar; the app follows the system theme by default). See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
 
 | Light theme | Dark theme |
 | :---: | :---: |
 | <img src="docs/screenshots/en/light-record.png" alt="Monitor in light mode: live reading cards, eight-channel chart and timeline navigator" /><br><sub>**Monitor** · Live cards / 8 channels and 4 axes / timeline navigator</sub> | <img src="docs/screenshots/en/dark-record.png" alt="Monitor in dark mode" /><br><sub>**Monitor** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-pd.png" alt="PD analysis in light mode: message list and decoded field tree" /><br><sub>**PD analysis** · Message list / PDO summaries / field decoding</sub> | <img src="docs/screenshots/en/dark-pd.png" alt="PD analysis in dark mode" /><br><sub>**PD analysis** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-trigger.png" alt="Protocol control in light mode: PDM, PDO list and detection log" /><br><sub>**Protocol control** · PDM / PDO / protocol detection and voltage requests</sub> | <img src="docs/screenshots/en/dark-trigger.png" alt="Protocol control in dark mode" /><br><sub>**Protocol control** · Dark theme</sub> |
-| <img src="docs/screenshots/en/light-settings.png" alt="Settings in light mode: sticky navigation, theme, custom background and language, charts and recording" /><br><sub>**Settings** · Theme / persistent custom background / language / charts and recording</sub> | <img src="docs/screenshots/en/dark-settings.png" alt="Settings in dark mode" /><br><sub>**Settings** · Dark theme</sub> |
+| <img src="docs/screenshots/en/light-settings.png" alt="Settings in light mode with section navigation, appearance options, and a live font preview" /><br><sub>**Settings** · Theme / custom background / language / font preview</sub> | <img src="docs/screenshots/en/dark-settings.png" alt="Settings in dark mode" /><br><sub>**Settings** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-detection.png" alt="Protocol detection (Light theme)" /><br><sub>**Protocol detection** · Per-protocol status / voltages / individual evidence</sub> | <img src="docs/screenshots/en/dark-detection.png" alt="Protocol detection (Dark theme)" /><br><sub>**Protocol detection** · Dark theme</sub> |
 
 ### Report styles

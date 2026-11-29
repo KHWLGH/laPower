@@ -1457,6 +1457,8 @@ export const messages = {
   ],
   fontDefault: ['System default', '系统默认', '系統預設', 'システム既定'],
   fontDefaultNamed: ['Default ({name})', '默认（{name}）', '預設（{name}）', '既定（{name}）'],
+  fontSearch: ['Search fonts', '搜索字体', '搜尋字型', 'フォントを検索'],
+  optionSearchEmpty: ['No matches', '没有匹配项', '沒有符合的項目', '一致する項目がありません'],
   fontReset: ['Reset fonts', '恢复默认字体', '恢復預設字型', 'フォントをリセット'],
   fontPreviewUi: ['USB Power Monitor', 'USB 电力监测', 'USB 電力監測', 'USB 電力モニター'],
   fontPreviewCaption: [

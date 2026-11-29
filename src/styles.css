@@ -901,23 +901,11 @@ input[type="number"]::-webkit-outer-spin-button {
 
 /* Custom Select (src/dropdown.js) — replaces the native <select> popup, which
    WebKitGTK renders as an unstylable native GTK widget (always light). The
-   native <select> stays in the DOM as the source of truth, visually hidden. */
+   native <select> stays in the DOM as the source of truth. */
 .cs {
   position: relative;
   display: inline-flex;
   vertical-align: middle;
-}
-
-.cs-native {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
-  clip-path: inset(50%);
 }
 
 /* Inherits .ribbon-select etc. from the original select, so the closed control
@@ -965,6 +953,39 @@ input[type="number"]::-webkit-outer-spin-button {
   box-shadow: var(--shadow-16);
   font-size: 12px;
   color: var(--text-primary);
+  transition-property: none;
+}
+
+.cs-menu-searchable {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.cs-search {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.cs-results {
+  position: relative;
+  min-height: 0;
+  max-height: 260px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.cs-menu-searchable .cs-option {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-empty {
+  padding: 5px 10px;
+  color: var(--text-secondary);
 }
 
 /* Win11 组合框选项：圆角项 + 选中项左侧 accent 指示条 */

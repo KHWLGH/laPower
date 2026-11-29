@@ -10,13 +10,15 @@
  * Linux/WebKitGTK 下 <select> 展开后的选项列表由 GTK 原生控件绘制，CSS 完全
  * 作用不到，深色主题里永远是白底。这里保留原生 <select> 作为唯一数据源
  * （既有代码继续用 .value / .options / .selectedIndex / 'change'，无需改动），
- * 只把它在视觉上隐藏，另外渲染一套纯 DOM 的按钮 + 列表。
+ * 隐藏原生控件，并用纯 DOM 的按钮和列表接管交互。
  *
  * 三个同步方向：
  * - DOM 变更（增删 option、disabled）→ MutationObserver → 重绘
  * - 代码赋值（.value / .selectedIndex）→ 实例上的属性拦截 → 重绘
  * - 用户点选 → 写回原生 select → 派发 bubbles 的 'change'
  */
+
+import { t } from './i18n.js';
 
 const selectProto = HTMLSelectElement.prototype;
 const nativeValue = /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(selectProto, 'value'));
@@ -41,6 +43,11 @@ function writeIndex(el, i) {
   nativeIndex.set?.call(el, i);
 }
 
+/** @param {string} text */
+function normalizeSearch(text) {
+  return text.trim().normalize('NFKC').toLowerCase();
+}
+
 class Dropdown {
   /** @param {HTMLSelectElement} select */
   constructor(select) {
@@ -55,6 +62,9 @@ class Dropdown {
     this.typeBuffer = '';
     /** @type {ReturnType<typeof setTimeout>|undefined} */
     this.typeTimer = undefined;
+    this.query = '';
+    this.search = select.dataset.searchable ? document.createElement('input') : null;
+    this.empty = this.search ? document.createElement('div') : null;
 
     this.wrapper = document.createElement('div');
     this.wrapper.className = 'cs';
@@ -64,8 +74,8 @@ class Dropdown {
     // 沿用 select 原有的外观类（.ribbon-select 等），关闭态视觉完全一致。
     this.button.className = `cs-button ${select.className}`.trim();
     this.button.id = `${this.id}-button`;
-    this.button.setAttribute('role', 'combobox');
-    this.button.setAttribute('aria-haspopup', 'listbox');
+    if (!this.search) this.button.setAttribute('role', 'combobox');
+    this.button.setAttribute('aria-haspopup', this.search ? 'dialog' : 'listbox');
     this.button.setAttribute('aria-expanded', 'false');
     if (select.title) this.button.title = select.title;
 
@@ -80,7 +90,30 @@ class Dropdown {
     this.menu = document.createElement('div');
     this.menu.className = 'cs-menu';
     this.menu.id = `${this.id}-menu`;
-    this.menu.setAttribute('role', 'listbox');
+    this.list = this.search ? document.createElement('div') : this.menu;
+    this.list.setAttribute('role', 'listbox');
+    if (this.search && this.empty) {
+      this.menu.classList.add('cs-menu-searchable');
+      this.menu.setAttribute('role', 'dialog');
+      this.list.className = 'cs-results';
+      this.list.id = `${this.id}-results`;
+      this.search.type = 'search';
+      this.search.className = 'ribbon-input cs-search';
+      this.search.setAttribute('role', 'combobox');
+      this.search.setAttribute('aria-autocomplete', 'list');
+      this.search.setAttribute('aria-expanded', 'true');
+      this.search.setAttribute('aria-controls', this.list.id);
+      this.empty.className = 'cs-empty';
+      this.empty.setAttribute('role', 'status');
+      this.menu.append(this.search, this.list, this.empty);
+      this.search.addEventListener('input', () => {
+        this.query = normalizeSearch(this.search?.value ?? '');
+        this.activeIndex = -1;
+        this.list.scrollTop = 0;
+        this.renderMenu();
+      });
+      this.search.addEventListener('keydown', (e) => this.onKeydown(e));
+    }
     this.ownerDialog = select.closest('dialog');
     this.ownerDialog?.addEventListener('close', () => this.close());
     this.ownerDialog?.addEventListener('cancel', (event) => {
@@ -93,11 +126,11 @@ class Dropdown {
       if (this.isOpen) this.position();
     });
 
+    const labels = Array.from(select.labels ?? []);
     select.parentNode?.insertBefore(this.wrapper, select);
     this.wrapper.append(select, this.button);
-    select.classList.add('cs-native');
-    select.setAttribute('aria-hidden', 'true');
-    select.tabIndex = -1;
+    select.hidden = true;
+    for (const label of labels) label.htmlFor = this.button.id;
 
     this.button.addEventListener('click', () => this.toggle());
     this.button.addEventListener('keydown', (e) => this.onKeydown(e));
@@ -153,7 +186,11 @@ class Dropdown {
     this.button.disabled = this.select.disabled;
     this.button.title = this.select.title;
     const label = this.select.getAttribute('aria-label') || this.select.title;
-    if (label) this.button.setAttribute('aria-label', label);
+    if (label) {
+      this.button.setAttribute('aria-label', label);
+      this.list.setAttribute('aria-label', label);
+      if (this.search) this.menu.setAttribute('aria-label', label);
+    }
     if (this.select.disabled && this.isOpen) this.close();
     if (this.isOpen) this.renderMenu();
   }
@@ -161,9 +198,9 @@ class Dropdown {
   /** 按当前 options 重建菜单项。 */
   renderMenu() {
     const selected = readIndex(this.select);
-    this.menu.textContent = '';
+    this.list.textContent = '';
     for (const [i, opt] of Array.from(this.select.options).entries()) {
-      if (opt.hidden) continue;
+      if (!this.matches(opt)) continue;
       const item = document.createElement('div');
       item.className = 'cs-option';
       item.id = `${this.id}-opt-${i}`;
@@ -177,9 +214,27 @@ class Dropdown {
       } else {
         item.setAttribute('aria-selected', 'false');
       }
-      if (i === this.activeIndex) item.classList.add('is-active');
-      this.menu.appendChild(item);
+      this.list.appendChild(item);
     }
+    if (this.search && this.empty) {
+      const label = t(this.select.dataset.searchable ?? '');
+      this.search.placeholder = label;
+      this.search.setAttribute('aria-label', label);
+      this.empty.hidden = this.list.childElementCount > 0;
+      if (!this.empty.hidden) this.empty.textContent = t('optionSearchEmpty');
+    }
+    this.setActive(this.canSelect(this.activeIndex) ? this.activeIndex : this.nextEnabled(-1, 1));
+  }
+
+  /** @param {HTMLOptionElement} option */
+  matches(option) {
+    return !option.hidden && (!this.query || normalizeSearch(option.label).includes(this.query));
+  }
+
+  /** @param {number} index */
+  canSelect(index) {
+    const option = this.select.options[index];
+    return Boolean(option && !option.disabled && this.matches(option));
   }
 
   toggle() {
@@ -197,8 +252,9 @@ class Dropdown {
     this.position();
     this.button.setAttribute('aria-expanded', 'true');
     this.button.setAttribute('aria-controls', this.menu.id);
-    this.setActive(this.activeIndex >= 0 ? this.activeIndex : this.nextEnabled(-1, 1));
+    this.setActive(this.activeIndex);
     openDropdown = this;
+    this.search?.focus({ preventScroll: true });
   }
 
   close() {
@@ -207,9 +263,12 @@ class Dropdown {
     this.menu.remove();
     clearTimeout(this.typeTimer);
     this.typeBuffer = '';
+    this.query = '';
+    if (this.search) this.search.value = '';
     this.button.setAttribute('aria-expanded', 'false');
     this.button.removeAttribute('aria-controls');
     this.button.removeAttribute('aria-activedescendant');
+    this.search?.removeAttribute('aria-activedescendant');
     if (openDropdown === this) openDropdown = null;
   }
 
@@ -226,7 +285,8 @@ class Dropdown {
     const origin = this.menu.getBoundingClientRect();
     const scaleX = origin.width / this.menu.offsetWidth || 1;
     const scaleY = origin.height / this.menu.offsetHeight || 1;
-    this.menu.style.minWidth = `${r.width / scaleX}px`;
+    if (this.search) this.menu.style.width = `${Math.min(r.width, window.innerWidth - gap * 2) / scaleX}px`;
+    else this.menu.style.minWidth = `${r.width / scaleX}px`;
     const offset = 4;
     const below = Math.max(0, window.innerHeight - r.bottom - gap - offset);
     const above = Math.max(0, r.top - gap - offset);
@@ -243,17 +303,19 @@ class Dropdown {
 
   /** @param {number} i */
   setActive(i) {
-    if (i < 0) return;
     this.activeIndex = i;
-    for (const el of Array.from(this.menu.children)) {
+    for (const el of Array.from(this.list.children)) {
       el.classList.toggle('is-active', Number(/** @type {HTMLElement} */ (el).dataset.index) === i);
     }
-    const item = /** @type {HTMLElement|null} */ (this.menu.querySelector(`[data-index="${i}"]`));
+    const control = this.search ?? this.button;
+    const item = /** @type {HTMLElement|null} */ (this.list.querySelector(`[data-index="${i}"]`));
     if (item) {
-      if (item.offsetTop < this.menu.scrollTop) this.menu.scrollTop = item.offsetTop;
-      else if (item.offsetTop + item.offsetHeight > this.menu.scrollTop + this.menu.clientHeight)
-        this.menu.scrollTop = item.offsetTop + item.offsetHeight - this.menu.clientHeight;
-      this.button.setAttribute('aria-activedescendant', item.id);
+      if (item.offsetTop < this.list.scrollTop) this.list.scrollTop = item.offsetTop;
+      else if (item.offsetTop + item.offsetHeight > this.list.scrollTop + this.list.clientHeight)
+        this.list.scrollTop = item.offsetTop + item.offsetHeight - this.list.clientHeight;
+      control.setAttribute('aria-activedescendant', item.id);
+    } else {
+      control.removeAttribute('aria-activedescendant');
     }
   }
 
@@ -262,9 +324,8 @@ class Dropdown {
    * @param {number} from @param {number} step @returns {number}
    */
   nextEnabled(from, step) {
-    const opts = this.select.options;
-    for (let i = from + step; i >= 0 && i < opts.length; i += step) {
-      if (!opts[i].disabled && !opts[i].hidden) return i;
+    for (let i = from + step; i >= 0 && i < this.select.options.length; i += step) {
+      if (this.canSelect(i)) return i;
     }
     return -1;
   }
@@ -280,8 +341,7 @@ class Dropdown {
    * @param {number} i
    */
   commit(i) {
-    const opts = this.select.options;
-    if (i < 0 || i >= opts.length || opts[i].disabled || opts[i].hidden) return;
+    if (!this.canSelect(i)) return;
     const changed = readIndex(this.select) !== i;
     writeIndex(this.select, i);
     this.close();
@@ -307,13 +367,14 @@ class Dropdown {
   /** @param {PointerEvent} e */
   onMenuHover(e) {
     const i = this.indexFromEvent(e);
-    if (i >= 0 && i !== this.activeIndex && !this.select.options[i].disabled && !this.select.options[i].hidden)
-      this.setActive(i);
+    if (i !== this.activeIndex && this.canSelect(i)) this.setActive(i);
   }
 
   /** @param {KeyboardEvent} e */
   onKeydown(e) {
+    if (e.isComposing) return;
     const k = e.key;
+    const editing = e.currentTarget === this.search;
     if (!this.isOpen) {
       if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Enter' || k === ' ') {
         e.preventDefault();
@@ -330,6 +391,7 @@ class Dropdown {
         break;
       case 'Enter':
       case ' ':
+        if (editing && k === ' ') break;
         e.preventDefault();
         this.commit(this.activeIndex);
         break;
@@ -342,18 +404,21 @@ class Dropdown {
         this.moveActive(-1);
         break;
       case 'Home':
+        if (editing) break;
         e.preventDefault();
         this.setActive(this.nextEnabled(-1, 1));
         break;
       case 'End':
+        if (editing) break;
         e.preventDefault();
         this.setActive(this.nextEnabled(this.select.options.length, -1));
         break;
       case 'Tab':
         this.close();
+        if (editing) this.button.focus({ preventScroll: true });
         break;
       default:
-        if (k.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) this.typeahead(k);
+        if (!editing && k.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) this.typeahead(k);
     }
   }
 
