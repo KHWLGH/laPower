@@ -63,12 +63,22 @@ debug = 0
 [profile.release.build-override]
 strip = false
 
+# Keep workspace panic backtraces (file:line) while dropping heavy variable/type debuginfo
+# that bloats Windows `.pdb` files and incremental caches; release already sets `debug = 0`.
+[profile.dev]
+debug = "line-tables-only"
+
+# Build scripts and proc macros run only on the host during compilation and need no debuginfo.
+[profile.dev.build-override]
+debug = 0
+
 # Dependencies at opt-level 2 under dev. Otherwise serde_json, hidapi, the parser and the
 # whole emit path run unoptimized in `cargo tauri dev`, several times slower than release,
 # and any startup or first-frame number taken from a dev build measures fiction.
-# Costs one full dependency rebuild the first time; every later relink is unaffected.
+# Omitting dependency debuginfo reduces `target/debug/deps` and `.pdb` size and speeds up linking.
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
 
 # Kaspersky on Windows blocks libc 0.2.189's build script at opt-level=2 on the
 # current MSVC toolchain; the default opt-level=0 builds and runs successfully.
@@ -76,3 +86,4 @@ opt-level = 2
 # This also leaves libc's dev library unoptimized; release profiles are unaffected.
 [profile.dev.package.libc]
 opt-level = 0
+debug = 0
