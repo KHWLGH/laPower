@@ -24,7 +24,7 @@ serde_json.workspace = true
 
 [features]
 default = ["serde", "vendor-ids"]
-# Derive `Serialize` for `Metadata` and friends (handy behind a Tauri IPC boundary).
+# Derive `Serialize` for `Metadata` and friends for consumers that export structured PD data.
 serde = ["dep:serde"]
 # Embed the 13,542-entry USB-IF vendor-ID table used by the renderer (~500 KB of
 # `&'static str`). Without it `vendor_name` always returns `None`.

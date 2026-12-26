@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" width="120" alt="laPower" />
+<img src="app/icons/128x128@2x.png" width="120" alt="laPower" />
 
 # laPower
 
@@ -25,7 +25,7 @@
 
 laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデスクトップアプリです。USB HID または Vendor Bulk インターフェイスから測定フレームを読み取り、リアルタイム監視、長時間記録、USB-PD デコードをすべてローカル・オフラインで実行します。外部通信は手動の更新確認（GitHub）と、設定した TCP サーバーへの外部温度取得のみです。
 
-デスクトップ版は **Rust と GPUI** を採用し、モニター、PD 分析、プロトコル制御、設定を一つのネイティブウィンドウに表示します。Rust 側で測定データを記録し、グラフはそのスナップショットを直接参照します。アイコン、翻訳、ライセンスはすべて同梱しています。`npm run dev` で新版を起動できます。旧画面との比較には `npm run dev:webview` を使います。
+デスクトップ版は **Rust と GPUI** を採用し、モニター、PD 分析、プロトコル制御、設定を一つのネイティブウィンドウに表示します。Rust 側で測定データを記録し、グラフはそのスナップショットを直接参照します。アイコン、翻訳、ライセンスはすべて同梱しています。Windows の PowerShell 7 では `./scripts/windows.ps1 run --locked`、macOS と Linux では `cargo run --locked` で起動します。
 
 電圧・電流・電力・温度に加え、**D+ / D− / CC1 / CC2 信号線電圧**を記録し、**USB-PD メッセージをフィールド単位でデコード**して通知 PDO、要求 PPS 電圧、ネゴシエーション完了時刻を確認できます。
 
@@ -35,7 +35,7 @@ laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデス�
 
 ## 📸 画面プレビュー
 
-レイアウトの参考として旧 WebView 版の画像を掲載しています。GPUI 版では配色、書体、操作部品が変わりました。Windows 上の **0.3.2** における仮想デバイス・模擬データによる画面です（タイトルバー全体を含み、アプリの既定テーマはシステムに従います）。再生成手順は[開発用プレビュー](docs/ja/DEVELOPMENT.md#開発用プレビュー)を参照してください。
+旧版の Windows **0.3.2** の画像は、模擬データを使った画面配置の例です。GPUI 版は配色、書体、操作部品を更新し、既定ではシステムのテーマに従います。ネイティブ画面の撮影手順は[開発用プレビュー](docs/ja/DEVELOPMENT.md#開発用プレビュー)を参照してください。
 
 | ライトテーマ | ダークテーマ |
 | :---: | :---: |
@@ -113,9 +113,9 @@ WITRN は VID `0x0716` で列挙するため、表にないモデルや派生フ
 
 旧名称 WITRN-RS から `io.github.khwlgh.lapower` へ移行し、設定・キャッシュは分離されています（旧設定は自動移行しませんが、既存 CSV と PD キャプチャは読み込み可能です）。
 
-- **Windows 10／11（x64）**：[Releases](https://github.com/KHWLGH/laPower/releases/latest) から `.msi`、`.exe`（NSIS）、またはポータブル版 `*_windows-x64_portable.zip`（展開して `laPower.exe` を実行、GPUI 版は Direct3D 11 を使用し、旧版は WebView2 が必要）を取得します。標準 HID／WinUSB を使用するため通常は追加ドライバー不要です（未署名のため初回 SmartScreen が表示される場合があります）。
+- **Windows 10／11（x64）**：[Releases](https://github.com/KHWLGH/laPower/releases/latest) から `.msi`、`.exe`（NSIS）、またはポータブル版 `*_windows-x64_portable.zip`（展開して `laPower.exe` を実行、GPUI 版は Direct3D 11 を使用）を取得します。標準 HID／WinUSB を使用するため通常は追加ドライバー不要です（未署名のため初回 SmartScreen が表示される場合があります）。
 - **macOS 12+**：Intel Mac は `macos-x64` `.dmg`、Apple Silicon は `macos-arm64` `.dmg` を開き `laPower.app` を Applications へコピーします。ad-hoc 署名のみのため、初回 Gatekeeper 遮断時は「システム設定 → プライバシーとセキュリティ」で許可してください。ビルド詳細と互換範囲は[macOS でのビルド](docs/ja/DEVELOPMENT.md#macos-でのビルド)を参照してください。
-- **Linux（x64）**：`linux-x64` の `.deb`（`sudo apt install ./laPower_<version>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<version>_linux-x64.rpm`）、または `.AppImage`（`chmod +x` 後に実行、FUSE 2 が必要な場合あり）を利用します。接続前に [udev ルール](docs/ja/DEVELOPMENT.md#udev-ルール必須)を設定してください。`SHA256SUMS` で全 8 パッケージを検証できます。
+- **Linux（x64）**：`linux-x64` の `.deb`（`sudo apt install ./laPower_<version>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<version>_linux-x64.rpm`）、または `.AppImage`（`chmod +x` 後に実行）を利用します。X11 と Wayland に対応し、動作するグラフィックスドライバーが必要です。接続前に [udev ルール](docs/ja/DEVELOPMENT.md#udev-ルール必須)を設定してください。`SHA256SUMS` で全 8 パッケージを検証できます。
 
 ## 🚀 クイックスタート
 
@@ -148,7 +148,7 @@ WITRN は VID `0x0716` で列挙するため、表にないモデルや派生フ
 
 ### プロトコルライブラリ
 
-ワークスペース内のプロトコル crate は、Tauri に依存しない独立した Rust ライブラリ（`publish = false`）です。
+ワークスペースのプロトコル crate はデスクトップ UI から独立した Rust ライブラリ（`publish = false`）です。
 
 - **`crates/witrn-hid`** — WITRN HID デバイスのラッパーと測定フレーム解析。
 - **`crates/usbpd-parser`** — USB-PD デコードとフィールドツリー。
@@ -162,7 +162,7 @@ Copyright (C) 2026 KHWLGH
 
 | 自作の貢献の範囲（第三者の素材を除く） | ライセンス |
 | --- | --- |
-| アプリ `src/`、`src-tauri/`、`scripts/`、`tools/`、`test/`、`bench/`、`temperature-example/`、`.github/`、プロジェクト文書・設定の自作部分 | [GPL-3.0-only](LICENSE) |
+| アプリ `app/`、`core/`、`assets/`、`xtask/`、`scripts/`、`tools/`、`test/`、`bench/`、`temperature-example/`、`.github/`、プロジェクト文書・設定の自作部分 | [GPL-3.0-only](LICENSE) |
 | `crates/` 内のすべてのライブラリ、テスト、サンプル、自作の文書・設定 | [LGPL-3.0-or-later](LICENSE.LGPL-3.0) |
 
 `usbpd-parser` と `witrn-hid` は JohnScotttt の Python パッケージ usbpdparser 1.1.6 と witrnhid 1.1.5 の移植です（両原版とも `Copyright (c) 2025 JohnScotttt`、LGPL-3.0-or-later）。全文は [`LICENSE`](LICENSE)（GPLv3）と [`LICENSE.LGPL-3.0`](LICENSE.LGPL-3.0)（LGPLv3）にあり、無保証で提供されます。アプリ内 `設定 → このアプリについて` で著作権、GPL/LGPL 全文、全実行時サードパーティーコンポーネントのライセンスをオフラインで閲覧できます。

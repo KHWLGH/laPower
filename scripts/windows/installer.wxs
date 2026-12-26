@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- Same product family as the previous Windows x64 MSI. -->
+  <Product Id="*" Name="laPower" Manufacturer="KHWLGH" Language="1033"
+           Version="$(var.Version)" UpgradeCode="7F8EC7E6-8B01-5AE5-BEF1-59C248677509">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of laPower is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="AppIcon.exe" SourceFile="app\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/KHWLGH/laPower" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="laPower">
+          <Component Id="Application" Guid="*" Win64="yes">
+            <File Id="Executable" Source="$(var.Executable)" KeyPath="yes" Name="lapower.exe">
+              <Shortcut Id="Launch" Name="laPower" Directory="ProgramMenuFolder" WorkingDirectory="INSTALLDIR"
+                        Advertise="yes" Icon="AppIcon.exe" />
+            </File>
+          </Component>
+          <Component Id="License" Guid="*" Win64="yes">
+            <File Id="ApplicationLicense" Source="LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="LibraryLicense" Guid="*" Win64="yes">
+            <File Id="ProtocolsLicense" Source="LICENSE.LGPL-3.0" KeyPath="yes" />
+          </Component>
+          <Component Id="Notices" Guid="*" Win64="yes">
+            <File Id="Copyright" Source="COPYRIGHT" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Desktop" Title="laPower" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="LibraryLicense" />
+      <ComponentRef Id="Notices" />
+    </Feature>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <UIRef Id="WixUI_InstallDir" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="10">1</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="10">1</Publish>
+    </UI>
+  </Product>
+</Wix>

@@ -1,32 +1,17 @@
-# Node.js
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Generated builds, packages, benchmark runs and local tool caches
+target/
+dist/
+output/
+bench/results/
+audit-reports/
+*.pdb
 *.local
 
-# 审计报告仅本地留存，不进入仓库
-audit-reports/
-
-# App Data
+# Local app data
 settings.json
 *.csv
+*.pd.json
 
-# esbuild 产物：由 npm run build / beforeDevCommand 生成，cargo 编译期内嵌它
-out/
-
-# 测量台的原始结果每次运行都变（含 sha256 溯源），不入库；入库的只有 bench/baselines/ 的投影
-bench/results/
-
-# Rust / Tauri
-target/
-src-tauri/target/
-src-tauri/gen/schemas/
-*.pdb
-
-# Build output (Tauri bundles)
 *.exe
 *.msi
 *.nsis
@@ -34,9 +19,6 @@ src-tauri/gen/schemas/
 *.AppImage
 *.deb
 *.rpm
-
-# 本地收集的发布产物，全是二进制，不进仓库
-dist/
 
 # Python (temperature examples)
 __pycache__/
@@ -48,15 +30,8 @@ __pycache__/
 !.vscode/settings.json
 .idea/
 
-# Playwright CLI snapshots and screenshots
-.playwright-cli/
-**/.playwright-cli/
-output/
-
 example/
 *.suo
-*.ntvs*
-*.njsproj
 *.sln
 *.sw?
 *.swp

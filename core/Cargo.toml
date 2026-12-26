@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 KHWLGH
+# SPDX-License-Identifier: GPL-3.0-only
+# For original project contributions; see COPYRIGHT.
+[package]
+name = "lapower-core"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+bench-window = []
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+rayon = "1.12"
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.10"
+
+[[bench]]
+name = "gpui"
+path = "../bench/gpui.rs"
+harness = false

@@ -12,9 +12,9 @@ Unless a more specific notice applies, KHWLGH's own contributions in the
 following paths are licensed under GNU GPL version 3 only
 (SPDX-License-Identifier: GPL-3.0-only):
 
-- src/ and src-tauri/: application code, UI, styles, assets and configuration,
+- app/, core/ and assets/: application code, UI, assets and configuration,
   excluding the third-party materials and generated materials described below;
-- scripts/, tools/, test/, bench/, temperature-example/ and .github/: project
+- xtask/, scripts/, tools/, test/, bench/, temperature-example/ and .github/: project
   scripts, development tools, tests, benchmarks, examples and workflow files;
 - project documentation and configuration, including the root README files,
   docs/, changelog/, AGENTS.md, manifests, lockfile metadata and root settings,
@@ -27,16 +27,15 @@ LGPL version 3 or (at your option) any later version
 witrn-hid and km003c. Existing upstream notices and rights remain applicable
 to the incorporated material; this statement does not relicense that material.
 
-The project-created application icon artwork in src-tauri/icons/ and
-src/assets/, and its size, format and platform derivatives, are covered by
-the application grant above. This does not cover third-party UI icons,
+The project-created application icon artwork in app/icons/, and its size,
+format and platform derivatives, are covered by the application grant above. This does not cover third-party UI icons,
 logos or trademarks. Project-created text, layout and screenshot composition
 in docs/screenshots/ are also covered by that grant, subject to the rights
 in any depicted third-party material. It does not claim rights in users'
 measurement data, device names, standards, protocol facts or third-party marks.
 
 Generated materials retain the applicable notices and licensing of their
-inputs. Project-owned code or creative content in frontend bundles,
+inputs. Project-owned code or creative content in application binaries,
 generated icon derivatives, screenshot fixtures and generated reports falls
 within the corresponding scope above; generation does not make bundled
 third-party code, license texts, source data or factual measurements original
@@ -70,9 +69,8 @@ KHWLGH material or infer a separate source-data license from this notice.
 
 Third-party materials and notices
 --------------------------------
-Third-party code and assets, including src/vendor/, Fluent System Icons,
-GitHub Octicons, dependencies and embedded native code, retain their own
-copyright and license notices. They are excluded from the project-owned
+Third-party code and assets, including Fluent System Icons, dependencies
+and embedded native code, retain their own copyright and license notices. They are excluded from the project-owned
 copyright grant above. Relevant notices accompany those materials and the
 collected legal materials in licenses/; the generated runtime component and
 legal catalogs provide an offline reading index in Settings > About.

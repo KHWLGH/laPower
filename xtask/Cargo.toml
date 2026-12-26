@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 KHWLGH
+# SPDX-License-Identifier: GPL-3.0-only
+# For original project contributions; see COPYRIGHT.
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
+toml_edit = "0.22"

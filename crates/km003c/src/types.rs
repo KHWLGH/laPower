@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // For original project contributions; see COPYRIGHT.
 //! Values exchanged with callers: trigger commands, their outcome, and the parsed
-//! capability lists. JSON shapes are part of the app's IPC contract.
+//! capability lists. Preserve the JSON shapes used by saved reports and fixtures.
 
 use serde::{Deserialize, Serialize};
 

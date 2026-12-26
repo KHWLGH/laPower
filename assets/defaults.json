@@ -1,0 +1,104 @@
+{
+  "shortcuts": {
+    "record": "P",
+    "mark": "M",
+    "import": "Mod+O",
+    "export": "Mod+S",
+    "exportBoth": "Mod+Shift+S",
+    "clear": ""
+  },
+  "csvExportOptions": {
+    "withTemp": false,
+    "withDeviceInfo": true,
+    "withMarkers": true
+  },
+  "videoExport": {
+    "reportType": "image",
+    "imageLayout": "widescreen",
+    "showMarkers": true,
+    "showMarkerDetails": true,
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "codec": "h264",
+    "acceleration": "auto",
+    "quality": "high",
+    "format": "mp4",
+    "durationS": 5,
+    "theme": "light",
+    "visibleSeries": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "protocolReportExport": {
+    "width": 1920,
+    "height": 1080,
+    "theme": null
+  },
+  "immediateMarker": false,
+  "useSystemTime": false,
+  "cjkFont": "",
+  "jaFont": "",
+  "latinFont": "",
+  "enUiFont": "",
+  "enMonoFont": "",
+  "sampleRate": 250,
+  "showVoltage": true,
+  "showCurrent": true,
+  "showPower": true,
+  "showTemp": true,
+  "chartFillEnabled": true,
+  "opacityVoltage": 15,
+  "opacityCurrent": 15,
+  "opacityPower": 15,
+  "opacityTemp": 15,
+  "channelColors": {},
+  "chartLineWidths": {
+    "voltage": 1.5,
+    "current": 1.5,
+    "power": 1.5,
+    "temp": 1.5
+  },
+  "chartAutoLineWidth": true,
+  "chartCurveNudge": {
+    "voltage": 0,
+    "current": 0,
+    "power": 0,
+    "temp": 0
+  },
+  "statsRange": false,
+  "tempIp": "127.0.0.1",
+  "tempPort": 1573,
+  "tempSource": "external",
+  "activeView": "monitor",
+  "pdFollowRecording": true,
+  "chartHeadroomMode": "auto",
+  "chartHeadroomPercent": 25,
+  "showDpDn": false,
+  "showCc": false,
+  "signedCurrent": false,
+  "uiScalePercent": 100,
+  "theme": "system",
+  "backgroundOpacity": 100,
+  "backgroundBlur": 14,
+  "language": "auto",
+  "realtimePanelWidth": 250,
+  "pdSplitSide": false,
+  "km003cPdm": {
+    "pdType": 1,
+    "em": 1,
+    "sink": 0
+  },
+  "recordLimitMb": 512,
+  "recordingTempSpool": true,
+  "autoSaveRecording": true,
+  "autoPause": {
+    "enabled": false,
+    "basis": "none",
+    "condition": 0,
+    "duration": 0
+  }
+}

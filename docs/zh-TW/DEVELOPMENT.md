@@ -11,7 +11,6 @@
 - [測試與迴歸邊界](#測試與迴歸邊界)
 - [語言選擇](#語言選擇)
 - [詞典維護與翻譯檢查](#詞典維護與翻譯檢查)
-- [無頭測試介面](#無頭測試介面)
 - [開發展示工具](#開發展示工具)
 - [效能測量](#效能測量)
 - [CI 門禁](#ci-門禁)
@@ -22,91 +21,79 @@
 
 ## 環境要求
 
-| 組件 | 要求 | 說明 |
-| --- | --- | --- |
-| Rust | stable | 桌面版依 GPUI 0.3.0 與鎖定的相依套件建置，協定庫的最低版本另見各清單 |
-| Tauri CLI | 2.12.1 | npm 鎖定的 `@tauri-apps/cli`，透過 `npx --no-install tauri` 呼叫 |
-| Windows | 10 / 11 | Rust GNU x64 + Zig 0.17.1 + cargo-zigbuild 0.25.1, Direct3D 11 |
-| macOS | 12+ | 最低部署目標；CI 使用 macOS 26，舊系統相容性需實機驗證 |
-| Node.js | 24 | CI、lint / typecheck / test / 前端產物 |
-
-桌面視窗入口為 `src-tauri/src/desktop/mod.rs`，預設建置只啟用 GPUI。保留 `src/` 中的舊版 ES Modules、四語詞典、設定預設值及離線資源。提交 `package-lock.json` 與 `Cargo.lock`。先執行 `npm ci` 與 `npm run build`，再單獨執行 `cargo build`、`test`、`check` 或 `clippy`。`build.rs` 會檢查 `out/` 時效，呼叫 Node 從原始碼產生原生詞典並嵌入圖示。修改 `src/` 後需要重建 `out/` 並重新連結。
+應用程式使用 Rust stable、GPUI 0.3.0 和 `Cargo.lock` 鎖定的相依套件。安裝 Git、rustup、rustfmt 及 Clippy。三個協定函式庫的最低 Rust 版本見各自清單。Windows 10/11 x64 使用 PowerShell 7、Rust GNU、Zig 和 Direct3D 11。Linux 需要 X11 或 Wayland 及顯示卡驅動程式，macOS 需要 Xcode 和 Command Line Tools。
 
 ## 建置與運行
+
+以下命令在儲存庫根目錄執行。Linux 請先安裝下方的[系統相依套件](#linux-自行編譯)。
 
 ```bash
 git clone https://github.com/KHWLGH/laPower.git
 cd laPower
-npm ci
-npm run dev
 ```
-
-| 命令 | 用途 |
-| --- | --- |
-| `npm run dev` | 產生共用資源並啟動 GPUI 視窗 |
-| `npm run dev:webview` | 啟用 `webview` 特性並以 `--webview` 啟動舊版 Tauri 視窗 |
-| `npm run dev:web` | 瀏覽器模擬預覽舊介面（可加 `-- --port 4174`） |
-| `npm run build` | 產生開發用 `out/` |
-| `npm run build:app` | 建置 GPUI 發佈程式和本機安裝包 |
-
-`scripts/native.mjs` 在開發時呼叫鎖定的 Tauri CLI。打包時先產生壓縮資源，再呼叫 `cargo build --locked`，最後將原生執行檔交給 `tauri bundle`。只產生執行檔可用 `npm run build:app -- --no-bundle`。本機安裝包在 `target/release/bundle/`，指定目標時在 `target/<target>/release/bundle/`。可用 `LAPOWER_PROFILE_DIR` 指定原生測試目錄，其中 `data/` 儲存偏好與背景，`cache/` 存放復原檔案。
 
 ### Windows x64 的 Zig 建置
 
-安裝 Rust GNU 主機工具鏈（`rustup toolchain install stable-x86_64-pc-windows-gnu`），將 Zig 0.17.1 和 cargo-zigbuild 0.25.1 加入 PATH。`npm run dev`、`npm run check:all` 與 `npm run build:app` 會在子程序內設定工具鏈。個別呼叫 Cargo 時，先執行 `npm run build`，再以 `npm run cargo -- test --workspace --locked` 等指令傳入原有參數。
+將 Zig 0.17.1 和 cargo-zigbuild 0.25.1 加入 PATH。首次安裝 Rust GNU 主機工具鏈，每個新的 PowerShell 工作階段再執行第二行。
 
-`scripts/native.mjs` 使用 `zig cc` 編譯本機工具轉接程式，C/C++ 編譯和 Rust 連結由 cargo-zigbuild 轉交 Zig。圖示、版本資訊與 GPUI 資訊清單由 `zig rc` 產生。GPUI 依建置指令碼的參數呼叫系統 D3DCompiler_47 編譯著色器，並將結果嵌入應用程式。工具與 Zig 快取預設位於 Cargo 的 `target/`，可透過 `npm run clean:build` 一併清理。
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu --component clippy,rustfmt
+. ./scripts/windows.ps1
+```
+
+`scripts/windows.ps1` 透過 `zig cc` 編譯本機工具轉接程式，由 Zig 負責 C/C++ 編譯和 Rust 連結，`zig rc` 負責 Windows 資源。GPUI 使用系統 D3DCompiler_47 編譯著色器。轉接程式和 Zig 快取預設存放在 `target/`。執行單一命令可用 `./scripts/windows.ps1 run --locked` 或 `./scripts/windows.ps1 xtask check`。
+
+完成本機環境設定後，三個系統共用以下 Cargo 命令。
+
+```bash
+cargo fetch --locked
+cargo run --locked
+cargo build --locked --release -p lapower
+cargo xtask --help
+```
+
+`app/src/desktop/mod.rs` 建立原生視窗，`app/build.rs` 產生圖示表。詞典、預設值、圖示和授權全文在編譯時嵌入。指定 `LAPOWER_PROFILE_DIR` 可將偏好與背景隔離至 `data/`，復原檔案置於 `cache/`。
+
+`cargo xtask dist` 建置目前平台的發行程式與安裝包，輸出至 `dist/packages/`。Windows 打包還需要 PATH 中的 WiX 3.14（`candle.exe`、`light.exe`、WixUIExtension）和 NSIS 3（`makensis.exe`）。
 
 ### 分級清理
 
-各級累加包含前一級並在刪除完成後返回，預設保留 Rust 編譯快取、相依套件與安裝包：
+在 PowerShell 7 執行 `./scripts/clean.ps1`。預設層級 `temp` 清除 `output/` 與 `bench/results/`。`-Level incremental` 另清理 `target/` 內各平台 debug 和 release 的增量目錄。`-Level build` 清理預設範圍及完整 `target/`、`dist/`。先關閉相關程式，再預覽所選層級。
 
-| 命令 | 刪除範圍 |
-| --- | --- |
-| `npm run clean` | `out/`、`output/`、`bench/results/`、根目錄和 `src/` 下的 `.playwright-cli/`、`src-tauri/gen/schemas/` |
-| `npm run clean:incremental` | 再清理 `target/` 與 `src-tauri/target/` 中 `debug/release` 的增量快取（含交叉編譯目標） |
-| `npm run clean:build` | 再清理完整 `target/`、`src-tauri/target/` 與 `dist/` |
-| `npm run clean:all` | 再清理 `node_modules/`（下次開發前需先執行 `npm ci`） |
-
-支援預覽而不實際刪除：
-
-```bash
-npm run clean:build -- --dry-run
+```powershell
+./scripts/clean.ps1 -Level build -DryRun
+./scripts/clean.ps1 -Level build
 ```
 
-清理器在執行前檢查全部目標及 Git 追蹤狀態，若目標或祖先目錄為符號連結 / junction 則拒絕刪除；最多平行處理 4 個目錄，占用錯誤有限重試，最終失敗傳回非零結束碼。請先關閉開發、建置與預覽程序；已追蹤截圖、`bench/baselines/`、原始碼、鎖定檔及儲存庫外快取（含自訂 `CARGO_TARGET_DIR`）不會被清理。
+清理工具會檢查所有目標、路徑中的符號連結或接合點及 Git 索引，等待刪除完成並回報錯誤。儲存庫外的自訂 `CARGO_TARGET_DIR`、全域相依快取、應用程式復原資料與已追蹤檔案均在清理範圍之外。
 
 ### 執行元件清單
 
-關於頁使用隨包產生的 `src/third-party-components.json` 元件清單與按需載入的 `src/legal-notices.json` 全文目錄。修改 Cargo 執行相依套件、內建資源或授權輸入後，執行 `npm run components:generate` 並提交產物與補充材料，再用 `npm run components:check` 校對（勿手改產生檔案）。
+變更執行時相依套件、內建資源或授權材料後，重新產生並提交 `assets/third-party-components.json` 與 `assets/legal-notices.json`。「關於」頁面依需求讀取授權全文。
 
-原生與選用 WebView 的執行階段相依套件合併稽核。指令碼透過離線 `--locked` 的 Cargo metadata/tree 保守合併四個桌面目標的 normal 相依套件（排除工作區、純開發/建置及程序巨集套件；相依快取缺失時需先連網 `cargo fetch --locked`）。授權全文來自 [`COPYRIGHT`](../../COPYRIGHT)、[`LICENSE`](../../LICENSE)、[`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0)、本機 Cargo 快取及 `licenses/materials.json` 登記的預存補件（記錄版本、revision、上游路徑與 SHA-256；僅經審核的固定版本例外可繞過缺件檢查）。一般前端建置只校對並複製已有清單，不呼叫 Cargo 或網路。
+```bash
+cargo xtask components
+cargo xtask components --check
+```
 
-發佈 Tag 的原始碼封存不含本機快取或系統 SDK，從封存離線/復現建置前需透過 `cargo fetch --locked` 與 `npm ci` 取得鎖定的相依原始碼與工具鏈。自有貢獻著作權行固定為 `Copyright (C) 2026 KHWLGH`，不因 Git 作者推定轉讓，範圍細節見 [`COPYRIGHT`](../../COPYRIGHT)。
+工具使用 `--locked --offline` 查詢四個目標的 Cargo metadata 和 normal 相依樹，排除工作區成員、開發與建置相依套件及程序巨集。全文來自專案授權、本機 Cargo 原始碼和固定版本的[補充材料](../../licenses/README.md)。從原始碼封存檔建置時先安裝工具鏈與系統相依套件，再用 `cargo fetch --locked` 取得各目標的相依原始碼。自有貢獻與上游材料的授權範圍見 [COPYRIGHT](../../COPYRIGHT)。
 
 ## 發佈流程
 
 日常僅維護 `changelog/unreleased/zh-CN.md`。發佈前由開發助手整理合併重複項目、編寫面向使用者的簡體中文說明並產生校對 `en.md`（不要求逐句對應，不使用翻譯 API）。
 
 ```bash
-npm run release:prepare -- 0.3.0 --date 2026-11-22 --dry-run
-npm run release:prepare -- 0.3.0 --date 2026-11-22
-npm run release:notes
-npm run showcase:capture
+cargo xtask release prepare X.Y.Z --date YYYY-MM-DD --dry-run
+cargo xtask release prepare X.Y.Z --date YYYY-MM-DD
+cargo xtask release notes
+cargo xtask showcase --output docs/screenshots
 ```
 
-將範例版本與日期替換為目標值。`release:prepare` 校驗雙語草稿非空且目標版本目錄不存在，隨後封存至 `changelog/<version>/`、同步版本、更新根目錄 `CHANGELOG.md` 索引並產生 `dist/release-notes.md`，最後清空草稿（`--dry-run` 僅預覽不寫盤；失敗時保留草稿以便排查）。Release 說明預設展開英文並摺疊簡體中文，均附帶三平台安裝說明；命令不自動提交、打 Tag 或發佈。
+將預留位置替換為版本和日期，先檢查預覽。`prepare` 要求雙語草稿都有內文且目標目錄尚未建立。正式執行時封存到 `changelog/<version>/`，更新工作區版本、鎖定檔及 `CHANGELOG.md`，產生 `dist/release-notes.md` 後重設草稿。`release notes` 可從封存檔重新產生發佈說明。
 
 ### 發佈前更新文件截圖
 
-每次發佈須按以下順序完成：**同步版本與封存更新記錄 → 產生並逐張檢查截圖 → 執行核心質量檢查 → 提交改動 → 推送版本 Tag → 由 GitHub Actions 建置發佈**（無需本機預編譯安裝包；若版本已封存則直接重跑 `npm run showcase:capture`）。
-
-首次使用先執行 `npx playwright install chromium`（Linux 缺少依賴時用 `--with-deps`）。截圖預設產生 **72 張**（40 張主介面 + 32 張報告樣式），寫入 `docs/screenshots/<language>/`：
-
-- 基礎 32 張（必須全量更新）：四語言 × 淺/深主題 × 監控、PD 分析、協定控制、設定（保留完整標題列、120 秒統一模擬資料、一致版本號）。
-- 額外 40 張：協定偵測主介面 8 張 + 16:9 圖片報告、長圖、影片影格與協定偵測報告樣式 32 張。
-
-產生後逐張核對語言、主題、文字截斷、圖表、協定狀態、導覽與版本一致性，同步更新四語言 README 中的版本號與截圖引用後一併提交。
+發佈前先封存並同步版本，再執行上方截圖命令。完整集合共 72 張，包含四語 × 淺深主題 × 監控、PD 分析、協定控制和設定的 32 張必檢截圖，另有 8 張協定檢測和 32 張報告範例。逐張檢查語言、主題、標題列、裁切、圖表和版本，同步四語 README，執行 `cargo xtask check` 後再提交發佈變更。
 
 ### 文件維護範圍
 
@@ -118,13 +105,7 @@ README、使用指南和本開發指南維護中（簡/繁）、英、日四語�
 
 ### 單獨設定版本
 
-僅需同步版本號而不封存記錄時使用：
-
-```bash
-npm run version:set -- 0.3.0
-```
-
-命令校驗 `X.Y.Z` 格式後原子同步 `package.json`、`package-lock.json`、`Cargo.toml`（`[workspace.package] version`）、`Cargo.lock` 與 `src-tauri/tauri.conf.json`（Rust 成員 crate 透過 `version.workspace = true` 繼承；重複同版本不產生改動，也不建立提交或 Tag）。`test/version-sync.test.js` 持續驗證版本一致性。
+`cargo xtask version` 檢查並輸出目前版本。`cargo xtask version X.Y.Z` 同步根目錄 `Cargo.toml` 和 `Cargo.lock` 中所有本機套件的版本，成員使用 `version.workspace = true`。
 
 ### 手動建置與首次驗收
 
@@ -137,41 +118,22 @@ npm run version:set -- 0.3.0
 | macOS Intel | `macos-26-intel` | `x86_64-apple-darwin` | DMG |
 | macOS Apple Silicon | `macos-26` | `aarch64-apple-darwin` | DMG |
 
-四目標全部成功後彙總 `release-packages`（含全部八個產物及 `SHA256SUMS`，可用 `sha256sum -c SHA256SUMS` 校驗）。Windows 便攜 ZIP 命名為 `laPower_<版本>_windows-x64_portable.zip`，解壓後直接執行 `laPower.exe`（需 Direct3D 11，設定仍讀取標準使用者資料目錄）。macOS 建置顯式傳遞 `--bundles app,dmg` 以保留 `.app` 供簽章與中繼資料校驗（僅發佈 DMG）。首次啟用自動發佈前，須在實機驗收 Windows、兩架構 Mac（含 macOS 12 相容性）及設定 udev 後的 Linux 裝置連線。
+四個目標完成後，`cargo xtask release verify` 要求八個非空安裝包的檔名與版本完全相符，並產生 `SHA256SUMS`。下載 `release-packages` 後可用 `sha256sum -c SHA256SUMS` 驗證。便攜 ZIP 解壓後執行 `laPower.exe`，使用標準使用者資料目錄。首次驗收涵蓋 Windows、兩種 Mac 架構及設定 udev 的 Linux 實機。
 
 ### 推送版本 Tag 自動發佈
 
-完成驗證並提交發佈變更後，推送與清單一致的 `vX.Y.Z` Tag：
-
-```bash
-git tag v0.3.0
-git push origin v0.3.0
-```
-
-CI 使用 Node.js 24、Rust stable、Tauri CLI 2.12.1 與 `npm run build:app`（Linux 固定 Ubuntu 22.04 以控制 glibc 依賴版本）。全部質量檢查與四平台打包通過後，發佈任務透過 `GITHUB_TOKEN`（需 `contents: write` 權限）建立草稿、上傳八個產物與 `SHA256SUMS`、校驗遠端檔案大小與 SHA-256 後自動公開 Release。同 ref 串列執行且不取消正在上傳的任務；上傳失敗保留草稿供重跑替換，已公開的同名 Release 拒絕覆蓋。Windows 安裝包未憑證簽章，macOS 為 ad-hoc 簽章，Linux 安裝包不設定 udev 權限。
+僅在確定發佈時推送符合清單版本的 `vX.Y.Z` Tag。CI 依序處理同一 ref，檢查通過後用 `GITHUB_TOKEN` 建立草稿並上傳八個包與校驗檔，核對遠端狀態、大小和 SHA-256 後公開。失敗時保留草稿，重試僅處理相同標籤且附件皆在預期清單內的草稿。Windows 安裝包未簽章，macOS 使用臨時簽章，Linux 裝置權限由使用者設定。
 
 ## 質量檢查
 
-依改動範圍選擇入口（所有入口遇錯即停）：
-
-| 命令 | 適用情境 |
-| --- | --- |
-| `npm run check` | 日常前端檢查（依序執行 `npm test`、`typecheck`、`lint`，不建置前端） |
-| `npm run check:rust` | Rust 檢查（先建置 `out/`，再執行 `cargo fmt`、workspace Clippy 與測試） |
-| `npm run check:all` | 交付前完整核心檢查（組合以上兩組與 `components:check`，只建置一次前端） |
-
-`npm test` 僅掃描 `test/*.test.js`（定向執行用 `node --test test/檔名.test.js`）；Biome 自動跳過輸出目錄與 `.local-*` 目錄。核心測試涵蓋純邏輯、資料處理、協定/檔案契約、安全邊界與發佈同步，包括：
-
-```text
-bench-gate        chart-binding     chart-buckets    chart-columns     chart-cooperative
-chart-cursor      chart-extrema     chart-feedback   chart-fill        chart-pacing
-chart-window      clean             csv-codec        csv-import        device-stream
-export-workflows  frame-scheduler   i18n             ingest            km003c-model
-macos-menu        marker-ui         markers          measurement       pd-capture-file
-pd-model          provenance        range-stats      recording         recording-spool
-release           security-csp      settings-persistence shortcuts     tauri-config
-temp-disconnect   third-party-components version-sync video-export
+```bash
+cargo test --locked -p lapower-core
+cargo test --locked -p lapower --lib
+cargo test --locked -p xtask
+cargo xtask check
 ```
+
+`cargo xtask check` 依序執行格式檢查、全工作區 Clippy（`--all-targets --all-features -- -D warnings`）、預設特性工作區測試、版本檢查、離線授權驗證和基準正確性檢查。發生錯誤即停止。
 
 修改 `usbpd-parser` 或 `witrn-hid` 的 feature 門時，須補跑 CI 的非預設 feature 組合檢查：
 
@@ -183,7 +145,7 @@ for combo in \
   "-p usbpd-parser --all-features" \
   "-p witrn-hid --no-default-features" \
   "-p witrn-hid --all-features"; do
-  cargo clippy $combo --all-targets -- -D warnings && cargo test $combo
+  cargo clippy --locked $combo --all-targets -- -D warnings && cargo test --locked $combo
 done
 ```
 
@@ -192,7 +154,7 @@ done
 - 普通功能增刪改、UI 佈局、樣式、文案和選項變化預設不新增迴歸測試。
 - 僅在涉及資料丟失/損壞、協定相容、崩潰/死鎖、安全邊界、發佈建置不變量或已確認的高影響歷史缺陷時補充測試。
 - 優先擴展現有核心測試，不為每個小功能新建測試檔案、設計方案或 CI job。
-- 效能 benchmark 與實機檢查按需手動執行，不加入每次改動的瀏覽器自動迴歸或額外 CI workflow。
+- 視需要手動執行效能基準、原生介面檢查與實機長時間測試。
 
 ## 語言選擇
 
@@ -208,109 +170,50 @@ env -u LC_ALL LC_MESSAGES=zh_TW.UTF-8 LANG=en_US.UTF-8 ./laPower.AppImage
 
 ## 詞典維護與翻譯檢查
 
-`src/i18n.js` 提供 `t(key, params)`、locale 解析與訂閱；`src/i18n-messages.js` 四列依序為英文（基準與缺詞回退）、簡中、繁中、日文。使用語義鍵名並保持插值參數名一致；使用者文件以簡中為基準，其餘語種人工校對。
-
-靜態 HTML 保留英文兜底文字與 `data-i18n*` 屬性（含圖示或控制項時僅標記文字 span）；動態文字與持續通知使用 `t` 或延遲函式產生。切換語言只刷新文案與圖表標籤，不得重連裝置或重建資料。後端錯誤沿用 `{code, params, detail?}`，由前端翻譯 `code` 並保留原始診斷（相容字串錯誤）；PD 標準名稱、原始回覆、單位與 CSV/PD 資料格式保持不變。
-
-```bash
-node --test test/i18n.test.js test/settings-persistence.test.js
-node tools/showcase/verify-i18n.mjs
-npm run showcase:capture -- --language zh-CN,zh-TW,en,ja
-```
-
-核對四語、淺深主題、900×600 / 1280×800、連線與記錄/PDM 狀態、PD 篩選、CSV/PD 往返及無障礙標籤。模擬檢查不替代 Linux `LANG`/`LC_*` 實機啟動、macOS GUI、原生對話框或真實儀表驗收。
-
-## 無頭測試介面
-
-`tools/showcase/headless.mjs` 為 Node 指令碼提供可複用的 Playwright 無頭封裝（依賴 `npx playwright install chromium`），不附帶測試排程器或 CI 任務：
-
-```js
-import { createHeadlessHarness } from './tools/showcase/headless.mjs';
-
-await using harness = await createHeadlessHarness();
-await using app = await harness.openApp({ language: 'zh-CN', theme: 'dark' });
-await app.connect('showcase:km003c');
-await app.record();
-await app.advance(1000);
-await app.pause();
-await app.waitForCharts();
-console.log(await app.diagnostics());
-// app.page / app.context: ordinary Playwright APIs
-```
-
-- `createHeadlessHarness({ channel, distribution, timeout })`：預設 Chromium、原始碼模式、`15 s` 逾時；可切換 `msedge`/`chrome` 或 `out/`。
-- `openApp({ language, theme, query, context, beforeLoad })`：建立隔離的儲存、虛擬裝置、凍結時鐘與下載上下文並等待介面就緒。
-- `connect(path)`、`record()`、`pause()` 驅動真實介面控制項；`freeze()`/`resume()` 與 `advance(ms)`（0–300000 ms）推進虛擬時間並等待消費 ACK；`flush()` 等待消費邊界，`waitForCharts()` 等主圖顯示工作及兩影格。
-- `diagnostics()` 回傳 `source`、`stream`、`performance`、未捕獲 `errors` 與 `consoleErrors`；可用 `app.page.evaluate()` 存取 `window.__SHOWCASE__` 故障鉤子。`await using`（Node 24）在離開作用域時自動清理資源並向上拋出錯誤。
+`assets/locales/` 內的 `en.json`、`zh-CN.json`、`zh-TW.json` 和 `ja.json` 共用語意鍵名及插值參數。`Preferences::t` 和 `Desktop::t` 以英文作為備援。`AppError` 保存 `code`、`params` 及選用的 `detail`，翻譯錯誤時保留診斷。維持 PD 標準名稱、原始回覆、單位和檔案欄位相容。
 
 ## 開發展示工具
 
-本節的瀏覽器與截圖工具展示舊版 WebView 配置。原生視窗使用 `npm run dev` 驗收。
-
-`tools/showcase/` 是獨立瀏覽器開發工具，提供虛擬 WITRN K2 與 POWER-Z KM003C、確定性曲線、PD 報文及協定控制結果（標題列採用與主應用一致的圖示與樣式；工具不連真機且不進入 `src/`、`out/` 或安裝包）。
+`tools/showcase/` 使用隔離的臨時設定、120 秒模擬量測、原始 PD 訊框及協定檢測樣本。`cargo xtask showcase` 僅在範例程式啟用 `showcase` 特性，預設輸出至 `output/showcase/<language>/`。Windows 從隱藏視窗讀取 D3D11 影像，其他平台以 GPUI 離屏繪製。邏輯視窗為 1280 × 800，PNG 實際尺寸依縮放比例而定。報告沿用應用程式繪製器。
 
 ```bash
-npm ci
-npx playwright install chromium
-npm run showcase:dev
-npm run showcase:capture
+cargo xtask showcase
+cargo xtask showcase --language zh-CN,zh-TW,en,ja --theme light,dark --page record,pd,trigger,detection,settings
+cargo xtask showcase --page report-image,report-long,report-video,protocol-report --output output/reports
 ```
 
-- **互動預覽**：監聽 `http://127.0.0.1:4173`（支援 `-- --port 4174` 改連接埠、`/app/?theme=dark` 或 `/app/?theme=system`），外層工具列支援一鍵填充 120 秒展示資料、凍結/繼續模擬、步進 10 秒與重設預覽。
-- **截圖產生**：Chromium 1280×800 × 2× DPI 產生 2560×1600 主介面圖（保留完整標題列），以及 1920×1080 / 1920×1340 報告樣式圖（監控報告經 `npm run cargo -- run --locked -p lapower --example showcase-reports` 渲染；僅抓主介面可用 `--page record,pd,trigger,detection,settings` 跳過 Rust 編譯）。可用 `--language`、`--theme`、`--page`、`--output` 篩選；詳細參數見 `npm run showcase:capture -- --help`。
-- **樣例與韌體除錯**：修改 `tools/showcase/scenario.js` 調整虛擬曲線與 PDO；修改原始 PD 樣例後用 `node tools/showcase/generate-pd.mjs` 重建 `pd-fixtures.json`（臨時產物寫入 `output/`）。debug 建置中 `video_export_pick` 支援讀取 `LAPOWER_VIDEO_TARGET` 跳過原生儲存對話框以服務本機自動化（release 建置僅走原生對話框）。
-- **外觀字型核查**：執行 `node tools/showcase/verify-appearance.mjs` 檢查繁體中文淺深主題與 100% / 125% / 150% DPI 下的 DOM 與 Canvas 字型，結果寫入 `output/appearance-verification/`。
+逗號分隔的篩選條件可以組合。檢查淺深主題、四語、900 × 600 緊湊版面、縮放、PD 所選報文和協定狀態。原生對話方塊、輸入法、系統語言偵測和裝置連線另在目標平台驗證。
 
 ## 效能測量
 
-`bench/` 保留演算法、存儲、記憶體、縮放渲染、啟動與發貨形狀基準（細節見 [效能基準與邊界](../PERFORMANCE.md)（簡體中文））：
+CPU、原生視窗和啟動報告預設儲存於 `bench/results/`。先保留同機參考報告，再重測變更。`--append` 同時重播模擬擷取並檢查消費回執。方法與歷史資料見[效能基準與邊界（簡體中文）](../PERFORMANCE.md)。
 
-| 命令 | 用途 |
-| --- | --- |
-| `npm run bench:gpui` | 共用原始測試資料，對照 JS 與發佈版 Rust 並核對數值、投影與斷線 |
-| `npm run bench:gpui:window -- --rapid` | 在原生視窗測量縮放、時間軸與連續滾輪。加 `--append` 同時測錄製追加與跟隨 |
-| `node bench/startup.mjs --webview-b --runs 20` | 用 `npm run cargo -- build --locked -p lapower --features webview` 產生的同一偵錯程式交替啟動兩端 |
-| `node bench/core.mjs` | 列存儲、分桶、範圍統計與能量積分基準 |
-| `node bench/core.mjs --compare` | 與 `bench/baselines/` 基線進行多輪對照 |
-| `node bench/core.mjs --verify-baseline` | 單次正確性與基線結構校驗（不計時，供 CI 使用） |
-| `npm run bench:memory` | 100 萬 / 500 萬點追加與串流 CSV 匯入記憶體對比（預設對比 `bench/results/memory-before/`，支援 `-- --baseline <目錄>`，校驗列 SHA-256 一致且列緩衝節省 ≥ 20%，輸出 `bench/results/memory.json`） |
-| `node bench/chart-zoom.mjs` | 滾輪縮放／平移影格耗時與 Canvas 2D 渲染管線基準 |
-| `node bench/phase2.mjs` | 範圍統計與協作切片前後對照 |
-| `node bench/phase3.mjs` | 分塊存儲、統計與能量計算前後對照 |
-| `node bench/extrema.mjs` | 逐點掃描與極值索引演算法對照 |
-| `node bench/startup.mjs` | 原生冷啟動分段探測（按需手動執行） |
-| `node bench/packaging.mjs` | 檢查 `out/` 發貨檔案集合與資源引用 |
-| `npm run cargo -- bench -p lapower` | Rust 協定解碼、編碼與選擇路徑基準 |
+```bash
+cargo xtask bench --verify-baseline
+cargo xtask bench --output bench/results/reference.json
+cargo xtask bench --compare bench/results/reference.json
+cargo xtask window --rapid
+cargo xtask window --rapid --append
+cargo xtask startup --runs 10
+cargo bench --locked -p lapower --bench stream
+```
 
 ## CI 門禁
 
-`.github/workflows/ci.yml` 在每次 push 與 PR 執行固定檢查：
-
-| Job | 內容 |
-| --- | --- |
-| `validate` | Linux 依賴、前端建置、JS 測試、typecheck、lint、Rust fmt、Clippy、workspace test、發貨形狀與基線結構 |
-| `backend-other-platforms` | Windows 與 macOS workspace test |
-| `crate-features` | 協定 crate 非預設 feature 組合的 Clippy 與 test |
-| `package` | 僅版本 Tag push 或手動觸發；四目標平行打包，單目標失敗不取消其餘平台 |
-| `package-summary` | 四目標全部成功後校驗八個安裝包並產生 `SHA256SUMS` |
-| `release` | 僅版本 Tag push；上傳並校驗遠端附件後自動公開 Release |
-
-CI 不安裝瀏覽器，不執行 UI 矩陣或長時擷取；發佈指令碼的失敗與校驗保護由 `test/release.test.js` 離線涵蓋。
+[CI 工作流程](../../.github/workflows/ci.yml) 的 `validate` 在 Linux 執行核心檢查，`desktop` 測試 Windows 與 macOS，`crate-features` 檢查協定函式庫的特性組合。手動執行與推送版本 Tag 才觸發 `package` 和 `package-summary`。僅版本 Tag 推送觸發 `release`。
 
 ## Linux 自行編譯
 
-Debian / Ubuntu 編譯依賴與建置步驟（Linux 未接入持續硬體迴歸）：
+Debian / Ubuntu 可使用以下建置相依套件。原生檔案選擇器使用桌面的 XDG Portal。
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential curl file pkg-config libssl-dev libudev-dev \
-  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan1 \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-  librsvg2-dev libxdo-dev patchelf
-npm ci
-npm run build
-npm run build:app
+sudo apt-get install -y build-essential cmake pkg-config libudev-dev libfontconfig1-dev \
+  libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libvulkan1
+cargo run --locked
 ```
+
+打包另裝 `desktop-file-utils`、`dpkg-dev`、`rpm` 和 `appimagetool`。CI 固定 appimagetool 1.9.1 和 type2-runtime 20251108，透過 `APPIMAGETOOL_RUNTIME_FILE` 指定已驗證的執行階段。
 
 ### udev 規則（必需）
 
@@ -327,15 +230,7 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="5fc9", TAG+="uaccess"
 
 ## macOS 自行編譯
 
-需 Xcode + Command Line Tools、Rust 穩定版與 npm 鎖定的 Tauri CLI：
-
-```bash
-npm ci
-npm run build
-npm run build:app
-```
-
-macOS private API 的 Cargo feature 與 `tauri.macos.conf.json` 須保持一致。建置使用 `signingIdentity: "-"`（ad-hoc 簽章）與 `minimumSystemVersion: "12.0"`（CI 設定 `MACOSX_DEPLOYMENT_TARGET=12.0` 及 `TAURI_BUNDLER_DMG_IGNORE_CI=false`）。首次開啟方式見 [README 下載與安裝](../../README.zh-TW.md#-下載與安裝)；正式發佈前仍需在 Intel / Apple Silicon Mac（含 macOS 12）實機驗收 GUI 與硬體連線。
+安裝 Xcode 和 Command Line Tools 後執行 `cargo run --locked`。`cargo xtask dist` 以 macOS 12.0 為部署目標，檢查 Mach-O 架構、最低版本、應用程式中繼資料、ad-hoc 簽章與 DMG。Intel、Apple Silicon 和 macOS 12 的實際相容性須在對應機器上驗收。
 
 ## 外部溫度服務
 
@@ -392,6 +287,6 @@ while True:
 ## 參與貢獻
 
 1. Fork 儲存庫並建立分支。
-2. 完成改動後執行對應範圍的核心質量檢查（`npm run check:all`）。
-3. 保持前端模組 `// @ts-check`，純資料處理邏輯與 DOM / Tauri 解耦。
+2. 完成改動後執行對應範圍的核心質量檢查（`cargo xtask check`）。
+3. 使用 rustfmt，維持資料處理及協定函式庫獨立於 GPUI。
 4. 新增裝置型號或韌體前，須以實機樣本確認位元組結構與量程，並遵守[測試與迴歸邊界](#測試與迴歸邊界)。

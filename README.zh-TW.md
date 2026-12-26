@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" width="120" alt="laPower" />
+<img src="app/icons/128x128@2x.png" width="120" alt="laPower" />
 
 # laPower
 
@@ -25,7 +25,7 @@
 
 laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM002C 的桌面上位機。應用程式透過 USB HID 或廠商 Bulk 介面讀取測量訊框，並在本機離線完成即時顯示、長時記錄與 USB-PD 逐欄位解碼；僅手動檢查更新會連線 GitHub，外部溫度來源則透過 TCP 連線至設定的伺服器。
 
-桌面版採用 **Rust + GPUI**。監控、PD 分析、協定控制與設定共用一個原生視窗。擷取執行緒將資料交給 Rust 消費端，圖表直接讀取分塊快照。圖示、翻譯與授權條款全文均隨程式離線提供。執行 `npm run dev` 可查看新版，`npm run dev:webview` 可啟動舊介面進行對照。
+桌面版採用 **Rust + GPUI**。監控、PD 分析、協定控制與設定共用一個原生視窗。擷取執行緒將資料交給 Rust 消費端，圖表直接讀取分塊快照。圖示、翻譯與授權條款全文均隨程式離線提供。在 Windows 的 PowerShell 7 中執行 `./scripts/windows.ps1 run --locked`，在 macOS 和 Linux 上執行 `cargo run --locked`。
 
 除常規的電壓、電流、功率與溫度外，laPower 還會記錄 **D+ / D− / CC1 / CC2 四條訊號線電壓**，並將擷取到的 **USB-PD 報文逐欄位展開**：可直觀檢視充電器廣播的 PDO、裝置請求的 PPS 電壓以及協商完成的毫秒時刻。
 
@@ -35,7 +35,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 ## 📸 介面預覽
 
-以下截圖保留舊版 WebView 的版面配置供對照。GPUI 版的配色、字型與控制項已更新。以下截圖基於 Windows 平台 **0.3.2** 版本，使用虛擬裝置與模擬資料產生（保留完整標題列，軟體預設跟隨系統主題）。重新產生整套截圖見 [開發展示工具](docs/zh-TW/DEVELOPMENT.md#開發展示工具)。
+以下截圖來自舊版 Windows **0.3.2**，以模擬資料呈現工作區配置。GPUI 版已更新配色、字型和控制項，預設跟隨系統主題。原生截圖的產生方式見 [開發展示工具](docs/zh-TW/DEVELOPMENT.md#開發展示工具)。
 
 | 淺色主題 | 深色主題 |
 | :---: | :---: |
@@ -113,9 +113,9 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 本專案原名 WITRN-RS；laPower 使用獨立應用識別碼 `io.github.khwlgh.lapower` 與設定／快取目錄，不自動遷移舊版設定，既有 CSV 與 PD 擷取檔案仍可直接匯入。
 
-- **Windows 10 / 11 (x64)**：至 [Releases](https://github.com/KHWLGH/laPower/releases/latest) 下載 `.msi`、`.exe`（NSIS）安裝包或免安裝便攜版 `*_windows-x64_portable.zip`（GPUI 版使用 Direct3D 11，舊版需要 WebView2，解壓執行 `laPower.exe`）。通常無需額外安裝驅動；未簽章安裝包首次執行可能觸發 SmartScreen 提示。
+- **Windows 10 / 11 (x64)**：至 [Releases](https://github.com/KHWLGH/laPower/releases/latest) 下載 `.msi`、`.exe`（NSIS）安裝包或免安裝便攜版 `*_windows-x64_portable.zip`（解壓後執行 `laPower.exe`）。原生視窗使用 Direct3D 11。通常無需額外安裝驅動；未簽章安裝包首次執行可能觸發 SmartScreen 提示。
 - **macOS 12+**：Intel Mac 下載 `macos-x64` `.dmg`，Apple Silicon（M1 及以後）下載 `macos-arm64` `.dmg`，將 `laPower.app` 拖入 Applications。建置採用 ad-hoc 簽章，首次遭 Gatekeeper 攔截時請至「系統設定 → 隱私與安全性」允許開啟；舊系統相容性與編譯說明見 [macOS 自行編譯](docs/zh-TW/DEVELOPMENT.md#macos-自行編譯)。
-- **Linux (x64)**：下載 `linux-x64` `.deb`（`sudo apt install ./laPower_<版本>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<版本>_linux-x64.rpm`）或 `.AppImage`（`chmod +x` 後執行，可能需要 FUSE 2）。連接儀表前須先設定 [udev 規則](docs/zh-TW/DEVELOPMENT.md#udev-規則必需)。發佈頁 `SHA256SUMS` 可校驗全部八個產物。
+- **Linux (x64)**：下載 `linux-x64` `.deb`（`sudo apt install ./laPower_<版本>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<版本>_linux-x64.rpm`）或 `.AppImage`（`chmod +x` 後執行）。圖形介面支援 X11 與 Wayland，需要可用的顯示卡驅動程式。連接儀表前須先設定 [udev 規則](docs/zh-TW/DEVELOPMENT.md#udev-規則必需)。發佈頁 `SHA256SUMS` 可校驗全部八個產物。
 
 ## 🚀 快速上手
 
@@ -148,7 +148,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 ### 協定庫
 
-工作區內的協定 crate 為獨立 Rust 函式庫（`publish = false`），不依賴 Tauri：
+工作區內的協定 crate 為獨立 Rust 函式庫（`publish = false`），可獨立於桌面應用程式使用。
 
 - **`crates/witrn-hid`** —— WITRN HID 裝置封裝與測量訊框解析。
 - **`crates/usbpd-parser`** —— USB-PD 報文解碼與欄位樹。
@@ -162,7 +162,7 @@ Copyright (C) 2026 KHWLGH
 
 | 自有貢獻範圍（排除第三方材料） | 授權條款 |
 | --- | --- |
-| 應用程式 `src/`、`src-tauri/`；`scripts/`、`tools/`、`test/`、`bench/`、`temperature-example/`、`.github/`；專案文件與設定的自有部分 | [GPL-3.0-only](LICENSE) |
+| 應用程式 `app/`、`core/`、`assets/`、`xtask/`；`scripts/`、`tools/`、`test/`、`bench/`、`temperature-example/`、`.github/`；專案文件與設定的自有部分 | [GPL-3.0-only](LICENSE) |
 | `crates/` 下所有函式庫、測試、範例及其自有文件與設定 | [LGPL-3.0-or-later](LICENSE.LGPL-3.0) |
 
 `usbpd-parser` 與 `witrn-hid` 分別移植自 JohnScotttt 的 Python 套件 usbpdparser 1.1.6 與 witrnhid 1.1.5（均聲明 `Copyright (c) 2025 JohnScotttt`、LGPL-3.0-or-later）。本機授權全文見 [`LICENSE`](LICENSE)（GPLv3）與 [`LICENSE.LGPL-3.0`](LICENSE.LGPL-3.0)（LGPLv3），軟體不提供擔保。可在應用程式內 `設定 → 關於` 離線查閱專案著作權、GPL/LGPL 全文及全部第三方執行元件授權。

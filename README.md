@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" width="120" alt="laPower" />
+<img src="app/icons/128x128@2x.png" width="120" alt="laPower" />
 
 # laPower
 
@@ -25,7 +25,7 @@
 
 laPower is a desktop companion for WITRN USB power meters and POWER-Z KM003C/KM002C. It reads measurement frames via USB HID or a vendor Bulk interface and handles live monitoring, long-duration recording, and USB-PD decoding locally and offline. Only manual update checks contact GitHub, and external temperature sources connect to a configured server over TCP.
 
-The desktop app uses **Rust and GPUI** for Monitor, PD Analysis, Protocol Control, and Settings. A Rust consumer records device samples and supplies snapshots directly to the plots. Icons, translations, and licenses ship offline. Run `npm run dev` for the native window or `npm run dev:webview` to compare with the previous frontend.
+The desktop app uses **Rust and GPUI** for Monitor, PD Analysis, Protocol Control, and Settings. A Rust consumer records device samples and supplies snapshots directly to the plots. Icons, translations, and licenses ship offline. Run `./scripts/windows.ps1 run --locked` in PowerShell 7 on Windows or `cargo run --locked` on macOS and Linux.
 
 Besides voltage, current, power, and temperature, laPower records **D+ / D− / CC1 / CC2 signal voltages** and **decodes captured USB-PD messages field by field**, showing advertised charger PDOs, requested PPS voltages, and exact negotiation timestamps.
 
@@ -35,7 +35,7 @@ Besides voltage, current, power, and temperature, laPower records **D+ / D− / 
 
 ## 📸 Interface preview
 
-The previous WebView screenshots show the layout for comparison. GPUI uses new colors, typography, and controls. Screenshots below show version **0.3.2** on Windows using simulated devices and data (retaining the full title bar; the app follows the system theme by default). See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
+The Windows **0.3.2** screenshots use simulated data to show the earlier layout. GPUI uses new colors, typography, and controls and follows the system theme by default. See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
 
 | Light theme | Dark theme |
 | :---: | :---: |
@@ -113,9 +113,9 @@ WITRN enumeration uses VID `0x0716`, so unlisted models or firmware variants als
 
 Formerly named WITRN-RS, laPower uses the identifier `io.github.khwlgh.lapower` with separate settings and cache directories (old settings are not migrated automatically; existing CSV and PD files remain importable).
 
-- **Windows 10/11 (x64)**: download the `.msi`, `.exe` (NSIS), or portable `*_windows-x64_portable.zip` (extract and run `laPower.exe`; GPUI uses Direct3D 11, earlier builds require WebView2) from [Releases](https://github.com/KHWLGH/laPower/releases/latest). System HID/WinUSB drivers typically bind automatically; unsigned installers may trigger SmartScreen on first run.
+- **Windows 10/11 (x64)**: download the `.msi`, `.exe` (NSIS), or portable `*_windows-x64_portable.zip` (extract and run `laPower.exe`) from [Releases](https://github.com/KHWLGH/laPower/releases/latest). The native window uses Direct3D 11. System HID/WinUSB drivers typically bind automatically; unsigned installers may trigger SmartScreen on first run.
 - **macOS 12+**: download `macos-x64` `.dmg` for Intel or `macos-arm64` `.dmg` for Apple Silicon and drag `laPower.app` to Applications. Builds use ad-hoc signing; if Gatekeeper blocks first launch, allow it in System Settings → Privacy & Security. See [Building on macOS](docs/en/DEVELOPMENT.md#building-on-macos) for build details and acceptance limits.
-- **Linux (x64)**: download `linux-x64` `.deb` (`sudo apt install ./laPower_<version>_linux-x64.deb`), `.rpm` (`sudo dnf install ./laPower_<version>_linux-x64.rpm`), or `.AppImage` (`chmod +x` and run; may require FUSE 2). Configure [udev rules](docs/en/DEVELOPMENT.md#udev-rules-required) before connecting a meter. Verify all eight packages with `SHA256SUMS`.
+- **Linux (x64)**: download `linux-x64` `.deb` (`sudo apt install ./laPower_<version>_linux-x64.deb`), `.rpm` (`sudo dnf install ./laPower_<version>_linux-x64.rpm`), or `.AppImage` (`chmod +x` and run). Use a graphics driver compatible with X11 or Wayland. Configure [udev rules](docs/en/DEVELOPMENT.md#udev-rules-required) before connecting a meter. Verify all eight packages with `SHA256SUMS`.
 
 ## 🚀 Quick start
 
@@ -148,7 +148,7 @@ See the [User guide](docs/en/USAGE.md) for every control, setting, and file form
 
 ### Protocol libraries
 
-The workspace protocol crates are standalone Rust libraries (`publish = false`) without a Tauri dependency:
+The workspace contains three standalone Rust protocol libraries (`publish = false`) that can be used independently of the desktop app.
 
 - **`crates/witrn-hid`** — WITRN HID device wrapper and measurement frame parsing.
 - **`crates/usbpd-parser`** — USB-PD decoding and field trees.
@@ -162,7 +162,7 @@ This copyright notice covers only KHWLGH's own contributions. Other authors reta
 
 | Project-owned contributions (excluding third-party materials) | License |
 | --- | --- |
-| Application `src/`, `src-tauri/`; `scripts/`, `tools/`, `test/`, `bench/`, `temperature-example/`, `.github/`; project-owned documentation and configuration | [GPL-3.0-only](LICENSE) |
+| Application `app/`, `core/`, `assets/`, `xtask/`; `scripts/`, `tools/`, `test/`, `bench/`, `temperature-example/`, `.github/`; project-owned documentation and configuration | [GPL-3.0-only](LICENSE) |
 | All libraries, tests, examples, and project-owned documentation and configuration under `crates/` | [LGPL-3.0-or-later](LICENSE.LGPL-3.0) |
 
 `usbpd-parser` and `witrn-hid` port JohnScotttt's Python packages usbpdparser 1.1.6 and witrnhid 1.1.5 (`Copyright (c) 2025 JohnScotttt`, LGPL-3.0-or-later). Local full texts are in [`LICENSE`](LICENSE) (GPLv3) and [`LICENSE.LGPL-3.0`](LICENSE.LGPL-3.0) (LGPLv3); the software comes without warranty. Open `Settings → About` to read project copyright, full GPL/LGPL texts, and all third-party runtime component licenses offline.

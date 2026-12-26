@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // For original project contributions; see COPYRIGHT.
 //! Exercise the production GPUI view, event listeners, layout and chart upload.
-//! This module is absent from a regular build. See bench/chart-zoom.mjs for the
-//! matching browser fixture, gesture cadence and scenario names.
+//! The fixture, gesture cadence and scenario names match the measurements
+//! documented in docs/PERFORMANCE.md. Enabled only by the bench-window feature.
 use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -174,7 +174,6 @@ impl Incoming {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let worker = cx.background_spawn(async move {
-            let out = Output::Native(feed);
             let ack = AtomicU64::new(0);
             let clock = Instant::now();
             let mut count = 0;
@@ -203,7 +202,7 @@ impl Incoming {
                     sample.data.cc2 = 3.5 + wave;
                     samples.push(sample);
                 }
-                out.batch(&samples, &[], None, &ack).unwrap();
+                feed.consume(&samples, &[], None, &ack).unwrap();
                 count += 20;
                 assert_eq!(ack.load(Ordering::Acquire), count);
             }
@@ -269,6 +268,11 @@ async fn measure(
             assert!(view.data.len() >= n);
             assert!(view.page == Page::Monitor && view.panel.is_none());
             assert_eq!(view.prefs.channels(), [true; 8]);
+            assert!(
+                (view.size.width - 1520.).abs() <= 2. && (view.size.height - 920.).abs() <= 2.,
+                "unexpected benchmark viewport: {:?}",
+                view.size
+            );
             (
                 view.chart.plot.get(),
                 view.chart.overview.get(),
@@ -585,7 +589,7 @@ pub fn run() {
                     ..Default::default()
                 },
                 |window, cx| {
-                    let desktop = cx.new(|cx| Desktop::new(window, cx));
+                    let desktop = cx.new(|cx| Desktop::create(window, cx));
                     cx.new(move |cx| {
                         cx.observe(&desktop, |_, _, cx| cx.notify()).detach();
                         Driver {

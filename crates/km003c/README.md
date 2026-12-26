@@ -11,7 +11,7 @@ This workspace-only crate provides:
 - CDC text protocol control for PDM, PDO and charging protocol requests.
 - Bounded protocol detection with structured per-protocol results, standard-scan fallback, missing-result probes and cancellation. `TriggerSession::run_with_detection` streams snapshots alongside raw replies; `run` keeps its text-only observer API.
 
-The crate does not depend on Tauri. Device access is owned by the application runtime.
+The library is independent of the desktop UI. The application runtime owns device access.
 
 MTK PE 1.0 and 2.0 use distinct `pe1` / `pe2` identities in both detection results and text summaries. Empty firmware fields remain unconfirmed; chronological logs preserve repeated observations.
 

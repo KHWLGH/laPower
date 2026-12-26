@@ -1,0 +1,43 @@
+{
+  "phase": "finished",
+  "completion": "complete",
+  "pdm_version": "1.1",
+  "fallback_used": false,
+  "elapsed_ms": 200,
+  "diagnostics": [],
+  "context": {
+    "pdm_version": "1.1",
+    "applied_pdm": {
+      "pd_type": 1,
+      "em": 1,
+      "sink": 0
+    }
+  },
+  "pdos": [
+    {"position": 1, "kind": "fixed", "volt_min_mv": 5000, "volt_max_mv": 5000, "cur_ma": 3000, "label": "5V", "programmable": false},
+    {"position": 2, "kind": "fixed", "volt_min_mv": 9000, "volt_max_mv": 9000, "cur_ma": 3000, "label": "9V", "programmable": false},
+    {"position": 3, "kind": "fixed", "volt_min_mv": 12000, "volt_max_mv": 12000, "cur_ma": 3000, "label": "12V", "programmable": false},
+    {"position": 4, "kind": "fixed", "volt_min_mv": 15000, "volt_max_mv": 15000, "cur_ma": 3000, "label": "15V", "programmable": false},
+    {"position": 5, "kind": "fixed", "volt_min_mv": 20000, "volt_max_mv": 20000, "cur_ma": 3250, "label": "20V", "programmable": false},
+    {"position": 6, "kind": "pps", "volt_min_mv": 3300, "volt_max_mv": 21000, "cur_ma": 3000, "label": "PPS", "programmable": true},
+    {"position": 7, "kind": "spr_avs", "volt_min_mv": 9000, "volt_max_mv": 20000, "cur_ma": 3000, "label": "SPR AVS", "programmable": true}
+  ],
+  "results": [
+    {"id": "pd", "label": "PD", "state": "supported", "source": "probe", "detail": "PD", "reason": "", "voltages": [{"kind": "fixed", "volt_min_mv": 5000, "volt_max_mv": 5000}, {"kind": "fixed", "volt_min_mv": 9000, "volt_max_mv": 9000}, {"kind": "fixed", "volt_min_mv": 12000, "volt_max_mv": 12000}, {"kind": "fixed", "volt_min_mv": 15000, "volt_max_mv": 15000}, {"kind": "fixed", "volt_min_mv": 20000, "volt_max_mv": 20000}, {"kind": "pps", "volt_min_mv": 3300, "volt_max_mv": 21000}, {"kind": "spr_avs", "volt_min_mv": 9000, "volt_max_mv": 20000}]},
+    {"id": "qc", "label": "QC 2.0", "state": "supported", "source": "scan", "detail": "QC 2.0", "reason": "", "voltages": [{"kind": "fixed", "volt_min_mv": 5000, "volt_max_mv": 5000}, {"kind": "fixed", "volt_min_mv": 9000, "volt_max_mv": 9000}, {"kind": "fixed", "volt_min_mv": 12000, "volt_max_mv": 12000}]},
+    {"id": "qc3", "label": "QC 3.0", "state": "supported", "source": "scan", "detail": "QC 3.0", "reason": "", "voltages": [{"kind": "range", "volt_min_mv": 3600, "volt_max_mv": 12000}]},
+    {"id": "afc", "label": "AFC", "state": "supported", "source": "scan", "detail": "AFC", "reason": "", "voltages": [{"kind": "fixed", "volt_min_mv": 5000, "volt_max_mv": 5000}, {"kind": "fixed", "volt_min_mv": 9000, "volt_max_mv": 9000}, {"kind": "fixed", "volt_min_mv": 12000, "volt_max_mv": 12000}]},
+    {"id": "fcp", "label": "FCP", "state": "supported", "source": "scan", "detail": "FCP", "reason": "", "voltages": [{"kind": "fixed", "volt_min_mv": 5000, "volt_max_mv": 5000}, {"kind": "fixed", "volt_min_mv": 9000, "volt_max_mv": 9000}, {"kind": "fixed", "volt_min_mv": 12000, "volt_max_mv": 12000}]},
+    {"id": "apple", "label": "Apple 2.4A", "state": "supported", "source": "scan", "detail": "Apple 2.4A", "reason": ""},
+    {"id": "bc", "label": "BC 1.2", "state": "unsupported", "source": "scan", "detail": "BC 1.2", "reason": ""},
+    {"id": "ufcs", "label": "UFCS", "state": "unsupported", "source": "scan", "detail": "UFCS", "reason": ""},
+    {"id": "vfcp", "label": "VFCP", "state": "unsupported", "source": "scan", "detail": "VFCP", "reason": ""},
+    {"id": "scp", "label": "SCP", "state": "unsupported", "source": "scan", "detail": "SCP", "reason": ""},
+    {"id": "sfcp", "label": "SFCP", "state": "unsupported", "source": "scan", "detail": "SFCP", "reason": ""},
+    {"id": "tfcp", "label": "TFCP", "state": "unsupported", "source": "scan", "detail": "TFCP", "reason": ""},
+    {"id": "vooc", "label": "VOOC", "state": "unsupported", "source": "scan", "detail": "VOOC", "reason": ""},
+    {"id": "svooc", "label": "SVOOC", "state": "unsupported", "source": "scan", "detail": "SVOOC", "reason": ""},
+    {"id": "pe1", "label": "MTK PE 1.0", "state": "unsupported", "source": "scan", "detail": "MTK PE 1.0", "reason": ""},
+    {"id": "pe2", "label": "MTK PE 2.0", "state": "unsupported", "source": "scan", "detail": "MTK PE 2.0", "reason": ""}
+  ]
+}
