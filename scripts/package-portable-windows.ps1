@@ -9,7 +9,7 @@ if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
     throw "Invalid laPower version: $version"
 }
 
-$release = Join-Path $repo 'target/x86_64-pc-windows-msvc/release'
+$release = Join-Path $repo 'target/x86_64-pc-windows-gnu/release'
 $exe = Get-Item -LiteralPath (Join-Path $release 'lapower.exe')
 if ($exe.PSIsContainer -or $exe.Length -eq 0) { throw 'Expected the compiled laPower executable.' }
 $bundle = Join-Path $release 'bundle/portable'
@@ -24,11 +24,11 @@ try {
         'Windows x64 portable edition / Windows x64 免安装版',
         '',
         'Extract all files, then double-click laPower.exe.',
-        'Microsoft Edge WebView2 Runtime must already be available on the system.',
+        'The native GPUI window uses Direct3D 11.',
         'App settings and cache use the existing Windows user data directories.',
         '',
         '解压全部文件后，双击 laPower.exe 启动。',
-        '运行环境需要 Microsoft Edge WebView2 Runtime。',
+        'GPUI 原生窗口使用 Direct3D 11。',
         '应用设置和缓存沿用 Windows 用户数据目录。'
     ) -join [Environment]::NewLine
     Set-Content -LiteralPath (Join-Path $stage.FullName 'README.txt') -Value $readme -Encoding utf8

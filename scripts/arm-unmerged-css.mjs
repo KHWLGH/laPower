@@ -9,8 +9,11 @@
  * first paired run done by hand made exactly that mistake and "measured" the merge adding 8
  * requests instead of removing 8.
  *
- *   npm run build && node scripts/arm-unmerged-css.mjs && cargo build -p lapower
+ *   npm run build
+ *   node scripts/arm-unmerged-css.mjs
+ *   npm run cargo -- build --locked -p lapower --features webview
  *   cp target/debug/lapower.exe target/debug/lapower-A.exe
+ *   # Compare both embedded WebView builds using bench/startup.mjs --webview.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

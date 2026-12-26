@@ -11,12 +11,13 @@ import { declaredLicense, generateLegalCatalog } from './license-materials.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT = resolve(ROOT, 'src/third-party-components.json');
 export const TARGETS = [
-  'x86_64-pc-windows-msvc',
+  'x86_64-pc-windows-gnu',
   'x86_64-unknown-linux-gnu',
   'x86_64-apple-darwin',
   'aarch64-apple-darwin',
 ];
 const MAIN = {
+  gpui: 'componentDesktop',
   tauri: 'componentDesktop',
   'tauri-plugin-dialog': 'componentDialogs',
   'tauri-plugin-store': 'componentSettings',
@@ -153,6 +154,8 @@ export function main(args = process.argv.slice(2)) {
           'never',
           '-p',
           'lapower',
+          '--features',
+          'webview',
           '--locked',
           '--offline',
           '--target',
@@ -170,7 +173,17 @@ export function main(args = process.argv.slice(2)) {
     return JSON.parse(
       execFileSync(
         'cargo',
-        ['metadata', '--locked', '--offline', '--format-version', '1', '--filter-platform', target],
+        [
+          'metadata',
+          '--features',
+          'lapower/webview',
+          '--locked',
+          '--offline',
+          '--format-version',
+          '1',
+          '--filter-platform',
+          target,
+        ],
         options,
       ),
     );

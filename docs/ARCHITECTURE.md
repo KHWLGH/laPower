@@ -7,17 +7,18 @@
 本文描述 laPower 的内部架构。操作说明见 [使用指南](USAGE.md)，构建与开发流程见 [开发与构建](DEVELOPMENT.md)。
 
 - [仓库布局](#仓库布局)
+- [GPUI 原生窗口](#gpui-原生窗口)
 - [后端](#后端)
 - [协议库](#协议库)
-- [前端](#前端)
-- [数据流](#数据流)
+- [WebView 对照前端](#前端)
+- [WebView 数据流](#数据流)
 - [HID 报文布局](#hid-报文布局)
 - [测试](#测试)
 - [安全边界](#安全边界)
 
 ## 仓库布局
 
-Cargo workspace 包含四个成员 crate 与原生 JavaScript 前端源码目录；发布构建由 esbuild 生成 `out/`。
+四个 Cargo workspace 成员共用锁定的依赖图。默认可执行程序从 `src-tauri/src/main.rs` 进入 GPUI。启用 `webview` 特性并传入 `--webview` 可以运行保留的 Tauri 界面，便于比对旧文件和基准。
 
 ```mermaid
 ---
@@ -28,12 +29,15 @@ config:
     wrappingWidth: 200
 ---
 flowchart TB
-  subgraph FE["前端与构建"]
-    SRC["src/<br/>原生 ES Modules"] --> OUT["out/<br/>esbuild 产物 frontendDist"]
+  subgraph FE["界面与构建"]
+    SRC["src/<br/>词典、设置、图标、ES Modules"] --> OUT["out/<br/>WebView 产物"]
+    SRC --> BUILD["build.rs<br/>生成离线词典与图标表"]
+    BUILD --> UI["desktop/<br/>GPUI 窗口"]
   end
 
-  subgraph BE["Tauri v2 后端 · src-tauri/"]
-    LIB["src/lib.rs<br/>状态 / 命令 / 生命周期"]
+  subgraph BE["Rust · src-tauri/"]
+    LIB["src/lib.rs<br/>共享状态与生命周期"]
+    STORE["events.rs · recording.rs<br/>原生消费、列存储和图表投影"]
     STREAM["acquire.rs · stream.rs<br/>pd_capture.rs<br/>采集分窗 / 流控 / PD 会话"]
     KM_SESS["km003c_session/<br/>Bulk / AdcQueue / CDC"]
     EXPORT["video_export.rs · usb_port.rs<br/>updates.rs<br/>报告导出 / USB 拓扑 / 更新"]
@@ -52,7 +56,9 @@ flowchart TB
     KM ~~~ USBPD
   end
 
-  OUT <-->|"Tauri IPC / 静态内嵌"| LIB
+  OUT <-->|"可选 Tauri IPC"| LIB
+  UI <-->|"Rust 调用"| LIB
+  STREAM --> STORE -->|"快照与通知"| UI
   STREAM --> WITRN
   STREAM --> USBPD
   KM_SESS --> KM
@@ -61,7 +67,10 @@ flowchart TB
 
 | 路径 | 职责 |
 | --- | --- |
-| `src-tauri/src/lib.rs` | 应用状态、Tauri 命令注册与生命周期管理 |
+| `src-tauri/src/lib.rs` | 应用状态、两种窗口入口与生命周期 |
+| `src-tauri/src/desktop/` | GPUI 窗口、输入、四个工作区与文件任务 |
+| `src-tauri/src/events.rs` | 采集消费端、消费回执、暂停条件与界面通知 |
+| `src-tauri/src/recording.rs`、`recording/` | 分块原始数据、范围统计、投影、光栅化与 CSV |
 | `src-tauri/src/acquire.rs` | 采集循环、节拍网格分窗与时间戳回推 |
 | `src-tauri/src/stream.rs` | 流会话管理、有界通道、背压与末包回执 |
 | `src-tauri/src/pd_capture.rs` | USB-PD 捕获会话（`seq` / `generation` / 按需解码） |
@@ -70,11 +79,11 @@ flowchart TB
 | `src-tauri/src/usb_port.rs` | 分平台 USB 拓扑端口解析 |
 | `src-tauri/src/updates.rs` | 手动 GitHub 更新检查与受限浏览器跳转 |
 | `src-tauri/capabilities/` | Tauri ACL 能力声明 |
-| `src-tauri/tauri.conf.json` | 窗口、CSP 与打包配置 |
+| `src-tauri/tauri.conf.json` | 打包元数据及 WebView 的窗口和 CSP 配置 |
 | `crates/usbpd-parser/` | USB-PD 报文解码库 |
 | `crates/km003c/` | POWER-Z Bulk 协议、AdcQueue、CDC 与协议检测 |
 | `crates/witrn-hid/` | WITRN HID 设备封装 |
-| `src/` | 前端源码（原生 ES Modules） |
+| `src/` | 共享词典、默认设置、许可、图标和 WebView 的 ES Modules |
 | `out/` | 构建产物 `frontendDist`（不入库） |
 | `tools/showcase/` | 虚拟设备与截图开发工具（不随应用发货） |
 | `test/` | 前端核心测试（`node --test`） |
@@ -82,7 +91,26 @@ flowchart TB
 | `temperature-example/` | 外部温度服务 Python 示例 |
 | `docs/` | 文档目录 |
 
-根目录 `Cargo.toml` 统一管理 `version`、`edition = 2021`、`rust-version = 1.85` 及公共依赖（`serde`、`serde_json`、`hidapi 2.6`、`chrono 0.4`）。
+根目录 `Cargo.toml` 统一管理版本、协议库最低 Rust 版本与公共依赖。桌面端使用 Rust stable。构建时先生成 `out/`，`build.rs` 再调用 Node 读取 `i18n.js` 和 `state.js`，生成四语词典、默认设置和离线图标表。Windows 通过 `scripts/native.mjs` 使用 Rust GNU 与 Zig CC。
+
+## GPUI 原生窗口
+
+`desktop/mod.rs` 创建 1280 × 800 的主窗口，最小尺寸为 900 × 600。`shell.rs` 和 `theme.rs` 负责标题栏、命令栏、工作区入口、底栏与主题。监控保留左侧读数、右侧主图和底部时间线，PD 支持上下或左右分栏，协议控制保留右侧命令历史，设置使用分区目录。`input.rs` 在 UTF-8 字符边界与平台 UTF-16 选区之间转换，处理输入法组合文本和剪贴板。
+
+### 从采集到绘制
+
+1. `stream_commands.rs` 将 `Output::Native` 交给采集与 CDC 工作线程。`Feed::consume` 在消费线程上按 `generation`、连续 `seq` 与录制段校验每批样本，更新预览、原始列和积分后才发布 `consumed`。录制段为零的样本只更新预览。暂停和采样率切换由读线程封口，段切换等待屏障指定的序号被消费。
+2. `Capture` 用单调接收时间累计自动暂停条件，电流和功率按幅值比较。达到容量的 90% 时发出提醒，达限时通过录制段切换暂停。暂停请求与末包通知独立于窗口刷新。
+3. `Recording` 按 4096 点分块，快照共享 `Arc`，尾块有引用时写时复制。常量列比较 f64 位模式，保留正负零和缺测。每 32 点索引极值、原下标与有效性位图，每 256 点合并极值。密集视窗按时间分桶，按原顺序保留首尾和首次极值，越过缺测点时断线。
+4. `chart/paint.rs` 让主图和总览共享同一个快照，分别复用纹理。主图先按上一帧的边界启动光栅化，与 GPUI 排版并行。绘制前核对实际尺寸、时间范围和曲线参数，任一不符就按最终参数重画。`recording/plot.rs` 最多用四个工作线程按列绘制独立区域，GPUI 绘制刻度、标记、手柄与光标。光标、统计和导出都取原始值。
+5. 同一次事件派发内的滚轮输入合并为一次场景更新。拖动时提前绘制的间隔至少为 4 ms，末次移动也会触发刷新。交互期间固定纵轴和总览范围，结束后更新选区统计并恢复实时跟随。监控、其他页面和隐藏窗口分别按 16、80、250 ms 的最小间隔合并普通刷新。
+
+### 文件与会话
+
+- `desktop/files.rs` 在用户选定位置时取得 CSV 快照和 PD 末序号，后台分块写入同目录临时文件。联合导出先准备两份文件，再逐一提交。若第二份提交失败，错误中包含已保存的第一份文件名。
+- `desktop/pd.rs` 用每页 512 行的共享快照支持虚拟列表、筛选与导出。捕获通知仅携带代次和末序号，分页追到固定边界，按代次查询解码树。导入先在私有日志中重解原始帧，成功后替换整代，兼容只有 `meta` 的旧文件。分隔行不占序号。
+- `desktop/protocol/` 通过现有 KM003C 会话提交命令，在后台等候结果。检测、历史和 PDO 回填只更新请求表单。`desktop/reports/` 在打开面板时冻结监控或检测快照。监控报告复用 `video_export`，检测报告由 `video_export/protocol.rs` 在原生画布上绘制。
+- `desktop/files/recovery.rs` 排他锁定正在写入的临时 CSV，常规检查点追加尾部并回写固定宽度头部。修改旧标记需要新快照，先写完整文件再替换旧文件。退出先异步停止生产者与消费者，检查真实末包，完成最后一次落盘，再由 `finish_shutdown` 核对已生产、已消费和末包序号。失败时保留可恢复数据。
 
 ## 后端
 
@@ -95,7 +123,7 @@ flowchart TB
 
 ### 线程模型
 
-每个设备连接拥有读线程与 IPC 发射线程；POWER-Z 额外拥有独立 CDC 协议控制线程：
+每个设备连接拥有读线程与合批消费线程。POWER-Z 还使用独立的 CDC 协议控制线程。
 
 ```mermaid
 ---
@@ -108,12 +136,15 @@ config:
 flowchart TB
   READER["采集读线程<br/>HID / Bulk 解码与分窗"]
   QUEUE["有界通道 cap=4096<br/>PD pending 256 / 后端日志"]
-  EMITTER["IPC 发射线程<br/>合批转发<br/>末包回执"]
+  EMITTER["消费线程<br/>合批、流控、末包回执"]
   CDC["POWER-Z CDC 控制线程<br/>协议触发与检测"]
-  WV["WebView 前端<br/>渲染 / 统计 / 恢复文件"]
+  UI["GPUI 窗口"]
+  WV["可选 WebView 窗口"]
 
   READER -.->|"VoltageCache / PdoCache"| CDC
   QUEUE --> EMITTER
+  EMITTER -->|"Feed · 快照与通知"| UI
+  CDC <-->|"命令与进度"| UI
   EMITTER -->|"device-data-batch<br/>pd-data-batch"| WV
   WV -->|"ack_device_stream<br/>abandon_device_stream"| EMITTER
   READER -->|"采样窗口 / PD 帧"| QUEUE
@@ -121,11 +152,11 @@ flowchart TB
 ```
 
 - **采集读线程**：WITRN 阻塞读 HID 报告后再非阻塞排空主机队列；POWER-Z 读取 Vendor Bulk / AdcQueue（非队列轮询路径使用 `vbus_instant_v()` 与 `ibus_instant_a()` 瞬时字段并计算 `voltage × current`）。解码后按采样间隔节拍分窗求平均（电压、电流、功率、D+/D− 取窗口均值，同时保留逐帧电流幅值均值；时间、CC 与温度取窗口末帧），写入容量 4096 的有界通道。PD 事件在通道满时进入最多 256 条的 pending，完整报文保留在后端日志。未确认测量样本达 8192 时停止采集并报错。
-- **IPC 发射线程**：在队列为空时阻塞等待，首条消息到达后启动合批期限，分别发出 `device-data-batch`（最多 64 点或 `clamp(4 × 采样间隔, 8 ms, 50 ms)`）与 `pd-data-batch`。前端消费后通过 `ack_device_stream` 确认；停止时排空残留并发出末包回执与断开事件。
+- **合批消费线程** 在队列为空时阻塞等待，首条消息到达后启动合批期限，最多 64 点或 `clamp(4 × 采样间隔, 8 ms, 50 ms)`。原生窗口走 `Feed`。可选 WebView 走 `device-data-batch`、`pd-data-batch` 与 `ack_device_stream`。停止时排空残留并发出末包回执。
 - **macOS 后台保活与时间戳回推**：WKWebView 不可见时配置 `backgroundThrottling: "disabled"`（macOS 14+）；读线程存活期间持有 `NSProcessInfo` `LatencyCritical` activity（`src-tauri/src/app_nap.rs`）退出 App Nap，非零录制段切换为同时阻止系统空闲睡眠的 activity（先开新后关旧）。迟醒积压的 WITRN 报告由 `HidSource` 排空并经 `acquire::stamp_drained` 按设备节拍（≤ 10 ms）均匀回推时间戳；录制段与采样率切换先经 `HidSource::barrier` 排空并 `seal_boundary`。
-- **有序停止与终态退休**：`BackgroundTask::stop()` 严格执行**先生产者、后消费者**停止；`shutdown` 为 `#[tauri::command(async)]` 以免主线程死锁，停完线程后 `destroy` 主窗口（避免 `close()` 重派发退出回环）。当流因空洞、背压或屏障超时进入终态并停止生产者后，前端改走 `abandon_device_stream` 退休已 join 会话而不伪造 `consumed` ACK，使断开、重连与退出重新可达。
+- **有序停止与终态退休** 两个入口都先停生产者，再等待消费者。仅已停止、已完成 join 且有末包回执的终态会话可显式退休，保留实际 `consumed` 值。WebView 通过异步 `shutdown` 销毁窗口，避开主线程同步等待。
 
-### Tauri 命令
+### 可选 WebView 的 Tauri 命令
 
 | 命令 | 作用 |
 | --- | --- |
@@ -162,11 +193,13 @@ TCP 温度线程每次读取固定 1024 字节并进入 256 字节行缓冲增�
 
 解析物理 USB 拓扑端口（如 `4-4`）以区分共享批号序列号的同型号仪表：Windows 使用 `CM_Get_DevNode_PropertyW` + `DEVPKEY_Device_LocationPaths`；Linux 只读遍历 `/sys/class/hidraw/<name>/device` 的 `devpath`（无需特权）；macOS 非独占读取 `get_location_id`。
 
-### `src/protocol-report*.js`
+### WebView · `src/protocol-report*.js`
 
 协议检测图片报告在独立前端模块中以 1920×1080 逻辑 Canvas 绘制（从随包 CSS design tokens 解析当前选择主题），打开对话框即深拷贝本轮快照；`DetectionReport.pdos` 仅含本轮独立读取的 PDO（保留 SPR AVS 分段，`TriggerPdo.max_power_mw` 区分实报功率与参考计算），经 `png_export_pick` 受控暂存写盘。选项独立存于 `protocolReportExport`。
 
 ### `src-tauri/src/video_export.rs`
+
+原生窗口通过 `desktop/reports/payload.rs` 投影已冻结的分块数据，每张概览最多 256 桶 × 10 点。图片与视频共用一个后台任务槽，原生窗口每 125 ms 查询进度。WebView 的对应流程如下。
 
 监控命令栏“导出报告”统一 PNG 图片与短视频导出，共享冻结载荷、单后台任务槽（`lapower-video`）、原生 `video_export_pick` 一次性 ticket（路径留在后端，写同目录隐藏暂存文件并在完成后原子替换）、500 ms 进度轮询及 `shutdown` 最长 2 秒取消等待：
 
@@ -196,6 +229,8 @@ Interface 0 Vendor Bulk 与 CDC 串口控制：`protocol::auth`（AES-128-ECB）
 > 前端显示的累计能量（Wh）与容量（mAh）**不使用仪表自带累加器**，而是基于样本幅值积分（跳过 `max(2 s, 8 × 标称间隔)` 以上空档），以支持暂停排除、选区统计与一键归零。
 
 ## 前端
+
+本节说明通过 `npm run dev:webview` 启动的旧界面。原生窗口见 [GPUI 原生窗口](#gpui-原生窗口)。
 
 `src/` 为前端 ES Modules 源码，`frontendDist` 指向 `out/`（未配置 `devUrl`，改动后须重建前端并重连后端；`withGlobalTauri: true`，类型声明位于 `src/global.d.ts`，模块开启 `// @ts-check`）。关于页图标在构建时由 `src-tauri/icons/128x128@2x.png` 复制至 `out/assets/app-icon.png`；组件清单与许可阅读器按需读取 `src/third-party-components.json` 与 `src/legal-notices.json`。
 
@@ -255,6 +290,8 @@ flowchart TB
 范围统计串行复用单个可复用 Worker（转移最多 4096 行 scratch 缓冲并归还，取消不发布部分结果）；PD 过滤与隐藏恢复合并投影并在页面不可见时取消 DOM 提交；图片/视频报告共用 `video-projection.js` 的 ~1.5 ms 协作分片内核，并在首次让出前冻结快照。
 
 ## 数据流
+
+下图记录可选 WebView 与 Tauri 之间的 IPC 时序。
 
 ```mermaid
 ---
@@ -317,7 +354,11 @@ WITRN 报告固定 **64 字节**（小端编码），第 0 字节为报告类型
 
 ## 测试
 
-### 前端 —— `test/`
+### 原生窗口与对照前端
+
+`cargo test -p lapower` 覆盖消费与末包、分段与缺测、CSV 往返、PD 导出边界和恢复写入。`--features webview` 增加旧 IPC 的文件与会话测试。窗口与算法实测见 [性能基准与边界](PERFORMANCE.md)。
+
+### WebView 与共享资源 · `test/`
 
 `npm test`（`node --test`）覆盖纯逻辑、数据处理、协议/文件契约、安全 CSP、发布同步与核心回归（实际数量与运行细节见 `npm test` 输出；新增测试边界见 [测试与回归边界](DEVELOPMENT.md#测试与回归边界)）：
 
@@ -344,6 +385,8 @@ WITRN 报告固定 **64 字节**（小端编码），第 0 字节为报告类型
 真机 HID / Bulk 硬件及外部 TCP 温度服务未接入自动化 CI，需按需手动验证。浏览器预览由 `tools/showcase/server.mjs` 注入虚拟桥接，不进入 `src/` 或安装包（见 [开发展示工具](DEVELOPMENT.md#开发展示工具)）。
 
 ## 安全边界
+
+GPUI 使用原生文件对话框和启动时提供的文档路径。恢复操作只处理应用缓存目录下匹配命名规则、可独占锁定的普通文件。自定义背景限制为 25 MiB 以内的 PNG、JPEG 或 WebP，解码时校验格式与尺寸。更新检查由用户手动触发，项目跳转共用 `updates.rs` 的受限目标。以下 CSP 与 capabilities 适用于 WebView。
 
 - **CSP**：`img-src` 仅允许 `'self'`、`data:`（本地校验后的自定义背景图）、`asset:`、`https://asset.localhost`、`blob:`；`connect-src` 仅允许 `'self'` 与 IPC；`script-src` / `style-src` 为 `'self'` 且无 `'unsafe-inline'`（Tauri 编译期补 script hash 与 style nonce）。
 - **最小对话与文件权限**：`capabilities/default.json` 仅授予 `dialog:allow-open` / `dialog:allow-save`、`store:default` 与自定义无边框窗口所需 `core:window:allow-*` / `decorum:allow-show-snap-overlay`（不授予前端 `fs:*` 能力）；应用确认框使用 `<dialog>`，CSV/PD/文本日志/报告读写全部经过受控 Rust 句柄与一次性票据（路径不经过前端任意打开，单块上限 4 MiB）。

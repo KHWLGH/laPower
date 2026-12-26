@@ -692,6 +692,27 @@
       ]
     },
     {
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "version": "0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-MIT",
+          "revision": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b"
+        },
+        {
+          "path": "licenses/upstream/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/retep998/winapi-rs/796a8e6c2971dc2ff1bcff166e6671284f9b5b6b/LICENSE-APACHE",
+          "revision": "796a8e6c2971dc2ff1bcff166e6671284f9b5b6b",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+        }
+      ]
+    },
+    {
       "name": "webview2-com",
       "version": "0.38.2",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -777,6 +798,874 @@
           }
         ]
       }
+    },
+    {
+      "name": "accesskit",
+      "version": "0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-APACHE",
+          "revision": "a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "licenses/upstream/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-MIT",
+          "revision": "a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "licenses/upstream/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE.chromium",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE.chromium",
+          "revision": "a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969",
+          "upstreamPath": "LICENSE.chromium",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+        }
+      ]
+    },
+    {
+      "name": "etagere",
+      "version": "0.2.15",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Full terms for the Apache-2.0 identifier or license link in the pinned upstream source. Original placeholders retained."
+        }
+      ]
+    },
+    {
+      "name": "svg_fmt",
+      "version": "0.4.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/rust_debug/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE",
+          "origin": "https://raw.githubusercontent.com/nical/rust_debug/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE",
+          "revision": "93f414cd572b5c2781df93dbdc068ed13443d05a",
+          "upstreamPath": "LICENSE",
+          "sha256": "7e98bed7f100747aaae7d82ab94fbe6b76fd6b84b09a3aaa413bff8196d0fbb1"
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Full terms for the Apache-2.0 identifier or license link in the pinned upstream source. Original placeholders retained."
+        }
+      ]
+    },
+    {
+      "name": "lyon_path",
+      "version": "1.0.19",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-APACHE",
+          "revision": "56219c95c658d4f39de7b190d98e57d5773ba241",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06"
+        },
+        {
+          "path": "licenses/upstream/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT",
+          "revision": "56219c95c658d4f39de7b190d98e57d5773ba241",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e"
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Full terms for the Apache-2.0 identifier or license link in the pinned upstream source. Original placeholders retained."
+        }
+      ]
+    },
+    {
+      "name": "lyon_geom",
+      "version": "1.0.20",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-APACHE",
+          "revision": "db98d26a1a90076a7a894262dcb51117eef643c8",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06"
+        },
+        {
+          "path": "licenses/upstream/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT",
+          "revision": "db98d26a1a90076a7a894262dcb51117eef643c8",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e"
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Full terms for the Apache-2.0 identifier or license link in the pinned upstream source. Original placeholders retained."
+        }
+      ]
+    },
+    {
+      "name": "profiling",
+      "version": "1.0.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+          "revision": "8271551172eb6fa4cba47369aedd93790c623df9",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551"
+        },
+        {
+          "path": "licenses/upstream/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+          "revision": "8271551172eb6fa4cba47369aedd93790c623df9",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+        }
+      ]
+    },
+    {
+      "name": "seahash",
+      "version": "4.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/seahash/94b632aeac099031c373599313d5b5f0acbbaec0/Cargo.toml.orig",
+          "origin": "https://docs.rs/crate/seahash/4.1.0/source/Cargo.toml.orig",
+          "revision": "94b632aeac099031c373599313d5b5f0acbbaec0",
+          "upstreamPath": "Cargo.toml.orig",
+          "sha256": "dd213de338ca98b7ef7a2562bcf4e4214d215d1a8277750a6a72b4e809c8d0dd"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Full terms for the MIT identifier or license link in the pinned upstream source. Original placeholders retained.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        }
+      ],
+      "note": "The published crate declares MIT and lists its authors in Cargo.toml.orig. The package contains no separate license file."
+    },
+    {
+      "name": "taffy",
+      "version": "0.16.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/taffy/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE",
+          "origin": "https://raw.githubusercontent.com/DioxusLabs/taffy/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE",
+          "revision": "d0ab9cf7344d702d2d24774d31e5237bde989c14",
+          "upstreamPath": "LICENSE",
+          "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
+        }
+      ]
+    },
+    {
+      "name": "accesskit_windows",
+      "version": "0.34.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE.chromium",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+        }
+      ]
+    },
+    {
+      "name": "accesskit_consumer",
+      "version": "0.38.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE.chromium",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+        }
+      ]
+    },
+    {
+      "name": "accesskit_unix",
+      "version": "0.22.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE.chromium",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+        }
+      ]
+    },
+    {
+      "name": "accesskit_atspi_common",
+      "version": "0.19.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE.chromium",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+        }
+      ]
+    },
+    {
+      "name": "harfrust",
+      "version": "0.5.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/harfrust/efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca/LICENSE",
+          "origin": "https://raw.githubusercontent.com/harfbuzz/harfrust/efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca/LICENSE",
+          "revision": "efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca",
+          "upstreamPath": "LICENSE",
+          "sha256": "3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2"
+        }
+      ]
+    },
+    {
+      "name": "spirv",
+      "version": "0.4.0+sdk-1.4.341.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
+          "origin": "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
+          "revision": "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4",
+          "upstreamPath": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    {
+      "name": "pathfinder_geometry",
+      "version": "0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/pathfinder/a5e98fac00f433fe2ff4b2135383d82491b8bfc5/source-notice.txt",
+          "origin": "https://docs.rs/crate/pathfinder_geometry/0.5.1/source/src/lib.rs",
+          "revision": "a5e98fac00f433fe2ff4b2135383d82491b8bfc5",
+          "upstreamPath": "src/lib.rs (file header)",
+          "sha256": "9766bd2544d26217c56bffb4b545b31157ef907b7c75b102b171219d9755aeb8"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Full terms for the MIT identifier or license link in the pinned upstream source. Original placeholders retained.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Full terms for the Apache-2.0 identifier or license link in the pinned upstream source. Original placeholders retained."
+        }
+      ]
+    },
+    {
+      "name": "pathfinder_simd",
+      "version": "0.5.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/pathfinder/c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/servo/pathfinder/c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-APACHE",
+          "revision": "c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "licenses/upstream/pathfinder/c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/servo/pathfinder/c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-MIT",
+          "revision": "c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720"
+        }
+      ]
+    },
+    {
+      "name": "zed-xim-ctext",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE",
+          "origin": "https://raw.githubusercontent.com/zed-industries/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE",
+          "revision": "79288e8e39c58620da46eb2be632b304e81b05bb",
+          "upstreamPath": "LICENSE",
+          "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
+        }
+      ]
+    },
+    {
+      "name": "zed-xim-parser",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE",
+          "origin": "https://raw.githubusercontent.com/zed-industries/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE",
+          "revision": "79288e8e39c58620da46eb2be632b304e81b05bb",
+          "upstreamPath": "LICENSE",
+          "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
+        }
+      ]
+    },
+    {
+      "name": "objc2-core-video",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "objc2-metal",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "accesskit_macos",
+      "version": "0.26.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-APACHE",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "licenses/upstream/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "origin": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium",
+          "revision": "c88605b96d04431f9c3c792464a0f2f253480e94",
+          "upstreamPath": "LICENSE.chromium",
+          "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308"
+        }
+      ]
+    },
+    {
+      "name": "objc2",
+      "version": "0.5.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt",
+          "revision": "5237cbf081d04ef75a1f6a207b4018e7c1ae7438",
+          "upstreamPath": "LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    {
+      "name": "objc-sys",
+      "version": "0.3.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+          "revision": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+          "upstreamPath": "LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    {
+      "name": "objc2-app-kit",
+      "version": "0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+          "revision": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "upstreamPath": "LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    {
+      "name": "objc2-foundation",
+      "version": "0.2.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+          "revision": "e282618be4c3a3b9542957e0c8540e9588472ce8",
+          "upstreamPath": "LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    {
+      "name": "objc2-core-graphics",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "objc2-core-text",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "objc2-quartz-core",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "objc2-security",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "objc2-uniform-type-identifiers",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
+    },
+    {
+      "name": "objc2-user-notifications",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "documents": [
+        {
+          "path": "licenses/upstream/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "origin": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "upstreamPath": "LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        },
+        {
+          "path": "licenses/authorities/MIT.txt",
+          "origin": "https://opensource.org/license/MIT",
+          "revision": "snapshot-sha256:61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf",
+          "upstreamPath": "separator + LicenseText paragraphs",
+          "sha256": "21785883212d06d2c262b7e9f73f92ae7a03a7f2fe86809d7c7ad9bd6961d265",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; copyright placeholders are the authority original, left unfilled. Upstream supplies no independent copyright line.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/MIT.html",
+            "sha256": "61b2c711d6aff8c02dc12123e1137ff9d04e5e9720f6d2a7a1a904406cd3bbdf"
+          }
+        },
+        {
+          "path": "licenses/authorities/Apache-2.0.txt",
+          "origin": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+          "revision": "snapshot-sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "upstreamPath": "LICENSE-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; appendix placeholders remain unfilled."
+        },
+        {
+          "path": "licenses/authorities/Zlib.txt",
+          "origin": "https://zlib.net/zlib_license.html",
+          "revision": "snapshot-sha256:cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd",
+          "upstreamPath": "PRE license block",
+          "sha256": "ef6c0da271fdc74603264907c463e4c979db7a93256ee5e1ba54ad5bc46b7e2a",
+          "note": "Terms explicitly referenced by objc2 LICENSE.md; zlib authors are not represented as objc2 authors.",
+          "sourceSnapshot": {
+            "path": "licenses/authorities/sources/Zlib.html",
+            "sha256": "cf933153e9a60533c56fd1dcd555b15bff9a81c3468b5df1dc99aa7866c8b5fd"
+          }
+        }
+      ],
+      "note": "Original upstream licensing declaration, including Apple SDK caveat, plus exactly referenced authoritative terms. No independent upstream copyright line supplied."
     }
   ],
   "frontend": [

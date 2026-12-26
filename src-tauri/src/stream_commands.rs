@@ -9,7 +9,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::events::Output;
 use hidapi::HidApi;
+#[cfg(feature = "webview")]
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::hid_source::{collect_supported_device_infos, device_info_from_hid, HidSource};
@@ -21,6 +23,7 @@ use crate::{
 
 pub(crate) use stream::Outgoing as DeviceOutgoing;
 
+#[cfg(feature = "webview")]
 pub(crate) fn emit_device_outgoing(
     app: &AppHandle,
     samples: &[stream::Sample],
@@ -81,8 +84,14 @@ pub(crate) fn drain_pd_pending(
 /// Keep the stopped session until its final seq has been acknowledged.
 pub(crate) fn drain_device_task(task: &mut BackgroundTask) -> Result<Option<stream::End>, String> {
     task.running.store(false, Ordering::Release);
+    let mut panicked = false;
     for join in task.joins.drain(..) {
-        join.join().map_err(|_| "device worker panicked")?;
+        // Even after a producer failure the consumer must be joined. Dropping
+        // the remaining handles would allow it to outlive a reconnect.
+        panicked |= join.join().is_err();
+    }
+    if panicked {
+        return Err("device worker panicked".into());
     }
     match &task.session {
         Some(session) => Ok(session
@@ -132,7 +141,7 @@ pub(crate) fn abandon_device_task(
 }
 
 /// 枚举所有已连接的设备：维简 HID 仪表与 POWER-Z KM003C / KM002C
-#[tauri::command(async)]
+#[cfg_attr(feature = "webview", tauri::command(async))]
 pub(crate) fn enumerate_devices() -> Result<Vec<DeviceInfo>, crate::app_error::AppError> {
     let result: Result<Vec<DeviceInfo>, String> = (|| {
         let api = HidApi::new().map_err(|e| format!("无法初始化HID API: {}", e))?;
@@ -144,6 +153,7 @@ pub(crate) fn enumerate_devices() -> Result<Vec<DeviceInfo>, crate::app_error::A
 }
 
 /// 获取当前连接的设备信息
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) fn get_current_device_info(
     state: State<'_, AppState>,
@@ -155,20 +165,22 @@ pub(crate) fn get_current_device_info(
         .map_err(|_| crate::app_error::AppError::new("backendFailure", "设备信息状态已损坏"))
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn connect_device_by_path(
     path: String,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<stream::Open, crate::app_error::AppError> {
-    let result: Result<stream::Open, String> = connect_device_on_path(path, &state, app);
+    let result: Result<stream::Open, String> =
+        connect_device_on_path(path, &state, Output::Web(app));
     result.map_err(|detail| crate::app_error::AppError::new("deviceConnectionFailed", detail))
 }
 
-fn connect_device_on_path(
+pub(crate) fn connect_device_on_path(
     path: String,
     state: &AppState,
-    app: AppHandle,
+    app: Output,
 ) -> Result<stream::Open, String> {
     if let Some(location) = path.strip_prefix(km003c_session::PATH_PREFIX) {
         return km003c_session::connect(&path, location, state, app);
@@ -232,7 +244,7 @@ pub(crate) fn claim_device_slot(
 }
 
 /// 旧会话已退休、新设备却打不开：前端仍以为连着，必须告诉它断开了。
-pub(crate) fn report_open_failure(state: &AppState, app: &AppHandle, had_session: bool) {
+pub(crate) fn report_open_failure(state: &AppState, app: &Output, had_session: bool) {
     if had_session {
         if let Ok(mut info) = state.current_device_info.lock() {
             *info = None;
@@ -255,7 +267,7 @@ pub(crate) struct SessionSeed {
 /// 读线程与发射线程之后 join，停止条件同样是 `running`。
 pub(crate) fn launch_stream<S, F>(
     state: &AppState,
-    app: AppHandle,
+    app: Output,
     task_slot: &mut Option<BackgroundTask>,
     info: DeviceInfo,
     build: F,
@@ -288,16 +300,17 @@ where
     let emit_app = app.clone();
     let emit_rate_arc = Arc::clone(&state.sample_rate);
     let emit_running = Arc::clone(&running_arc);
+    let emit_consumed = Arc::clone(&consumed);
+    // The native window may issue Start as soon as connect returns. Publish the
+    // generation before that can happen. Only the legacy host needs an IPC event.
+    let open = stream::Open {
+        generation,
+        wall_anchor_ms,
+    };
+    let opened = matches!(app, Output::Native(_)).then(|| app.open(open.clone()));
     let emit_join = thread::spawn(move || {
-        let result = emit_app
-            .emit(
-                "device-stream-open",
-                stream::Open {
-                    generation,
-                    wall_anchor_ms,
-                },
-            )
-            .map_err(|e| e.to_string())
+        let result = opened
+            .unwrap_or_else(|| emit_app.open(open))
             .and_then(|()| {
                 stream::emit_loop(
                     rx,
@@ -306,14 +319,15 @@ where
                             emit_rate_arc.load(Ordering::Relaxed),
                         ))
                     },
-                    |samples, pds, end| emit_device_outgoing(&emit_app, samples, pds, end),
+                    |samples, pds, end| emit_app.batch(samples, pds, end, &emit_consumed),
                 )
             });
         if let Err(error) = result {
             emit_running.store(false, Ordering::Release);
             let _ = emit_app.emit(
                 "stream-error",
-                serde_json::json!({ "generation": generation, "last_seq": 0, "error": error,
+                serde_json::json!({ "generation": generation, "error": error,
+                    "last_seq": emit_consumed.load(Ordering::Acquire),
                     "description": app_error::AppError::new("streamStopped", error.clone()) }),
             );
         }
@@ -357,6 +371,7 @@ where
     }
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn disconnect_device(
     generation: Option<u64>,
@@ -365,10 +380,18 @@ pub(crate) fn disconnect_device(
     drain_device_stream(generation, state)
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn drain_device_stream(
     generation: Option<u64>,
     state: State<'_, AppState>,
+) -> Result<Option<stream::End>, crate::app_error::AppError> {
+    drain(generation, &state)
+}
+
+pub(crate) fn drain(
+    generation: Option<u64>,
+    state: &AppState,
 ) -> Result<Option<stream::End>, crate::app_error::AppError> {
     let result: Result<Option<stream::End>, String> = (|| {
         let mut slot = state.device_task.lock().map_err(|_| "设备任务状态已损坏")?;
@@ -394,10 +417,18 @@ pub(crate) fn drain_device_stream(
 ///
 /// 只接受已经停止且已有末包回执的会话，并且不改写 `consumed`，所以空洞依旧算未消费。
 /// `shutdown` 的校验保持原样——放宽只发生在这条显式路径上。
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn abandon_device_stream(
     generation: u64,
     state: State<'_, AppState>,
+) -> Result<Option<stream::End>, crate::app_error::AppError> {
+    abandon(generation, &state)
+}
+
+pub(crate) fn abandon(
+    generation: u64,
+    state: &AppState,
 ) -> Result<Option<stream::End>, crate::app_error::AppError> {
     let result: Result<Option<stream::End>, String> = (|| {
         let mut slot = state.device_task.lock().map_err(|_| "设备任务状态已损坏")?;
@@ -411,12 +442,22 @@ pub(crate) fn abandon_device_stream(
     result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn set_recording_segment(
     generation: u64,
     segment: u64,
     pd_enabled: bool,
     state: State<'_, AppState>,
+) -> Result<stream::Boundary, crate::app_error::AppError> {
+    set_segment(generation, segment, pd_enabled, &state)
+}
+
+pub(crate) fn set_segment(
+    generation: u64,
+    segment: u64,
+    pd_enabled: bool,
+    state: &AppState,
 ) -> Result<stream::Boundary, crate::app_error::AppError> {
     let result: Result<stream::Boundary, String> = (|| {
         let (reply, rx) = mpsc::channel();
@@ -443,6 +484,7 @@ pub(crate) fn set_recording_segment(
     result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn ack_device_stream(
     generation: u64,
@@ -467,11 +509,20 @@ pub(crate) fn ack_device_stream(
     result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn set_sample_rate(
     rate: u64,
     generation: Option<u64>,
     state: State<'_, AppState>,
+) -> Result<Option<stream::Boundary>, crate::app_error::AppError> {
+    set_rate(rate, generation, &state)
+}
+
+pub(crate) fn set_rate(
+    rate: u64,
+    generation: Option<u64>,
+    state: &AppState,
 ) -> Result<Option<stream::Boundary>, crate::app_error::AppError> {
     let result: Result<Option<stream::Boundary>, String> = (|| {
         if !(1..=60_000).contains(&rate) {
@@ -522,19 +573,35 @@ pub(crate) fn set_sample_rate(
     result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
 }
 
-/// 退出流程的唯一入口：先停后台任务，再强制销毁主窗口。
+/// WebView 退出入口：先停后台任务，再强制销毁主窗口。
 ///
 /// 必须用 `destroy` 而不是 `close`——`close` 会重新派发 close-requested 事件，
 /// 与前端的退出确认监听器构成回环，窗口反而关不掉（Tauri v2 起的行为变更）。
 ///
 /// 标为 `async` 交由 Tauri 的工作线程调度：`stop_task` 会 join 后台线程，
 /// 而这些线程退出前可能仍在 `emit`（需要主线程处理），在主线程上阻塞等待会死锁。
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn shutdown(
     generation: Option<u64>,
     last_seq: Option<u64>,
     state: State<'_, AppState>,
     app: AppHandle,
+) -> Result<(), crate::app_error::AppError> {
+    finish_shutdown(generation, last_seq, &state)?;
+    match app.get_webview_window("main") {
+        Some(window) => window
+            .destroy()
+            .map_err(|e| app_error::AppError::new("backendFailure", e.to_string()))?,
+        None => app.exit(0),
+    }
+    Ok(())
+}
+
+pub(crate) fn finish_shutdown(
+    generation: Option<u64>,
+    last_seq: Option<u64>,
+    state: &AppState,
 ) -> Result<(), crate::app_error::AppError> {
     let result: Result<(), String> = (|| {
         {
@@ -552,6 +619,7 @@ pub(crate) fn shutdown(
                     || !task.joins.is_empty()
                     || generation != Some(end.generation)
                     || last_seq != Some(end.last_seq)
+                    || session.produced.load(Ordering::Acquire) != end.last_seq
                     || session.consumed.load(Ordering::Acquire) != end.last_seq
                 {
                     return Err("final stream seq has not been consumed and acknowledged".into());
@@ -568,12 +636,9 @@ pub(crate) fn shutdown(
         // 超时只记日志，进程退出会回收线程，残留的暂存文件带 pid 便于识别。
         state.video_exports.begin_shutdown();
         // 前端已写完落盘尾部；这里只兜底把缓冲写进磁盘。
+        #[cfg(feature = "webview")]
         if let Ok(mut files) = state.files.lock() {
             files.close_all();
-        }
-        match app.get_webview_window("main") {
-            Some(window) => window.destroy().map_err(|e| e.to_string())?,
-            None => app.exit(0),
         }
         Ok(())
     })();

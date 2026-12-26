@@ -9,18 +9,30 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, State};
+use crate::events::Output;
+#[cfg(feature = "webview")]
+use tauri::{AppHandle, State};
 
 use crate::stream_commands::stop_task;
 use crate::{temperature_reader, AppState, BackgroundTask};
 
 /// 连接温度服务
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn connect_temp_service(
     ip: String,
     port: u16,
     state: State<'_, AppState>,
     app: AppHandle,
+) -> Result<String, crate::app_error::AppError> {
+    connect(ip, port, &state, Output::Web(app))
+}
+
+pub(crate) fn connect(
+    ip: String,
+    port: u16,
+    state: &AppState,
+    app: Output,
 ) -> Result<String, crate::app_error::AppError> {
     let result: Result<String, String> = (|| {
         {
@@ -99,10 +111,15 @@ pub(crate) fn connect_temp_service(
 }
 
 /// 断开温度服务
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn disconnect_temp_service(
     state: State<'_, AppState>,
 ) -> Result<String, crate::app_error::AppError> {
+    disconnect(&state)
+}
+
+pub(crate) fn disconnect(state: &AppState) -> Result<String, crate::app_error::AppError> {
     let result: Result<String, String> = (|| {
         let mut task_slot = state
             .temp_task

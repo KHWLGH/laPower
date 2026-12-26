@@ -4,7 +4,7 @@
  * For original project contributions; see COPYRIGHT.
  */
 /**
- * 打包形状测量。
+ * WebView 资源及 Windows 发布程序体积测量。
  *
  * bench/core 量的是算法；这里量的是"发货了什么、要取回几次"。
  * 它是本目录里唯一一个确定性、零噪声、因此可以直接给 CI 当硬门禁的测量台：没有计时，
@@ -13,7 +13,7 @@
  *   node bench/packaging.mjs            报告 + 断言
  *   node bench/packaging.mjs --json     只吐 JSON（给 CI 存档）
  *
- * 存在的主要理由是新出现的孤儿资产会被抓住。frontendDist（现在是 `out/`）整个目录被
+ * 存在的主要理由是新出现的孤儿资产会被抓住。启用 webview 时，frontendDist（现在是 `out/`）整个目录被
  * tauri-codegen 的 WalkDir 递归内嵌进二进制，所以"没人引用的文件"不是洁癖问题，是白占体积：
  * src/assets/codicon.ttf（123,192 字节）就是这么混进去的——没有任何 @font-face 引用它，
  * 唯一提到 "codicon" 的地方是 src/ui/menu.js 里一条永远匹配不上的字符串剥离。
@@ -147,10 +147,17 @@ async function main() {
   // Release image size, if a build exists. Reported, never asserted: it belongs to the
   // before/after table in the CHANGELOG, not to a gate that must pass on a clean checkout.
   let releaseImage = null;
-  try {
-    const info = await stat(resolve(ROOT, 'target/release/lapower.exe'));
-    releaseImage = { bytes: info.size, mtime: info.mtime.toISOString() };
-  } catch {}
+  for (const path of ['target/release/lapower.exe', 'target/x86_64-pc-windows-gnu/release/lapower.exe']) {
+    try {
+      const info = await stat(resolve(ROOT, path));
+      const mtime = info.mtime.toISOString();
+      if (info.isFile() && (!releaseImage || mtime > releaseImage.mtime)) {
+        releaseImage = { path, bytes: info.size, mtime };
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
 
   const report = {
     schema: 'witrn-packaging-v1',
@@ -175,7 +182,7 @@ async function main() {
   if (config.json) console.log(JSON.stringify(report));
   else {
     console.log(
-      `src/: ${report.files} 个文件, ${(totalBytes / 1024).toFixed(1)} KiB 未压缩` +
+      `WebView src/: ${report.files} 个文件, ${(totalBytes / 1024).toFixed(1)} KiB 未压缩` +
         `（内嵌时 tauri-codegen 逐个 brotli，所以这不等于二进制里的增量）`,
     );
     console.log(
@@ -188,16 +195,14 @@ async function main() {
     );
     console.log(
       distFiles
-        ? `${distRel}/: ${distFiles.length} 个文件会被内嵌；构建产出 ${distSummary.generated.join(', ') || '无'}；` +
+        ? `${distRel}/: WebView 内嵌 ${distFiles.length} 个文件；构建产出 ${distSummary.generated.join(', ') || '无'}；` +
             `未跟踪却被内嵌（干净检出复现不出这个二进制）: ${distSummary.untrackedEmbedded.join(', ') || '无'}；` +
             `本不该进包: ${distSummary.neverShippable.join(', ') || '无'}`
         : `${distRel}/ 不存在（跑 npm run build），因此跳过内嵌集合检查`,
     );
     if (releaseImage)
-      console.log(
-        `target/release/lapower.exe: ${(releaseImage.bytes / 1048576).toFixed(2)} MiB (${releaseImage.mtime})`,
-      );
-    else console.log('target/release/lapower.exe: 未构建（跑一次 cargo build --release 再来看镜像大小）');
+      console.log(`${releaseImage.path}: ${(releaseImage.bytes / 1048576).toFixed(2)} MiB (${releaseImage.mtime})`);
+    else console.log('Windows 发布程序尚未构建。可在 Windows 运行 npm run build:app -- --no-bundle 后测量。');
     for (const f of externalBytes) console.log(`  ${(f.bytes / 1024).toFixed(1).padStart(8)} KiB  ${f.path}`);
   }
 

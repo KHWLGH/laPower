@@ -655,8 +655,8 @@ fn run_trigger(
             on_line,
         )?,
         TriggerCommand::PdData { hex } => {
-            let hex = clean_hex(hex)?;
-            if validate_pd_data(&hex)? {
+            let (hex, extended) = super::prepare_pd_data(hex)?;
+            if extended {
                 on_line("Extended PD data format is not verified; bytes are sent unchanged");
             }
             then_follow(

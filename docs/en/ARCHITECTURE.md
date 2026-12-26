@@ -7,17 +7,18 @@
 This document describes laPower's internal architecture. See the [User guide](USAGE.md) for operation and [Development and build](DEVELOPMENT.md) for building.
 
 - [Repository layout](#repository-layout)
+- [Native GPUI window](#native-gpui-window)
 - [Backend](#backend)
 - [Protocol crates](#protocol-crates)
-- [Frontend](#frontend)
-- [Data flow](#data-flow)
+- [WebView reference frontend](#frontend)
+- [WebView data flow](#data-flow)
 - [HID report layout](#hid-report-layout)
 - [Tests](#tests)
 - [Security boundaries](#security-boundaries)
 
 ## Repository layout
 
-The Cargo workspace contains four crates plus a plain ES Module frontend directory; release builds generate `out/` via esbuild.
+The four Cargo workspace members share a lockfile. The executable enters GPUI from `src-tauri/src/main.rs` by default. Building with the `webview` feature and passing `--webview` runs the original Tauri UI for file and benchmark comparisons.
 
 ```mermaid
 ---
@@ -28,12 +29,15 @@ config:
     wrappingWidth: 200
 ---
 flowchart TB
-  subgraph FE["Frontend & Build"]
-    SRC["src/<br/>Native ES Modules"] --> OUT["out/<br/>esbuild frontendDist"]
+  subgraph FE["UI and build"]
+    SRC["src/<br/>Dictionaries, settings, icons, ES modules"] --> OUT["out/<br/>WebView assets"]
+    SRC --> BUILD["build.rs<br/>Offline catalog and icon table"]
+    BUILD --> UI["desktop/<br/>GPUI window"]
   end
 
-  subgraph BE["Tauri v2 Backend · src-tauri/"]
-    LIB["src/lib.rs<br/>State / Commands / Lifecycle"]
+  subgraph BE["Rust · src-tauri/"]
+    LIB["src/lib.rs<br/>Shared state and lifecycle"]
+    STORE["events.rs · recording.rs<br/>Native consumer, columns and chart projection"]
     STREAM["acquire.rs · stream.rs<br/>pd_capture.rs<br/>Acquisition / Flow / PD Log"]
     KM_SESS["km003c_session/<br/>Bulk / AdcQueue / CDC"]
     EXPORT["video_export.rs · usb_port.rs<br/>updates.rs<br/>Reports / USB Topology / Updates"]
@@ -52,7 +56,9 @@ flowchart TB
     KM ~~~ USBPD
   end
 
-  OUT <-->|"Tauri IPC / Embedded Dist"| LIB
+  OUT <-->|"Optional Tauri IPC"| LIB
+  UI <-->|"Rust calls"| LIB
+  STREAM --> STORE -->|"Snapshots and notices"| UI
   STREAM --> WITRN
   STREAM --> USBPD
   KM_SESS --> KM
@@ -61,7 +67,10 @@ flowchart TB
 
 | Path | Purpose |
 | --- | --- |
-| `src-tauri/src/lib.rs` | App state, Tauri command registry, and lifecycle |
+| `src-tauri/src/lib.rs` | Application state, window entry points and lifecycle |
+| `src-tauri/src/desktop/` | GPUI window, input, four workspaces and file jobs |
+| `src-tauri/src/events.rs` | Stream consumption, acknowledgements, pause conditions and UI notices |
+| `src-tauri/src/recording.rs`, `recording/` | Raw pages, range statistics, projection, rasterization and CSV |
 | `src-tauri/src/acquire.rs` | Acquisition loop, cadence grid windowing, and timestamp back-projection |
 | `src-tauri/src/stream.rs` | Stream sessions, bounded channels, backpressure, and final receipts |
 | `src-tauri/src/pd_capture.rs` | USB-PD capture log (`seq` / `generation` / lazy decoding) |
@@ -70,11 +79,11 @@ flowchart TB
 | `src-tauri/src/usb_port.rs` | Platform-specific USB topology port resolution |
 | `src-tauri/src/updates.rs` | Manual GitHub release check and validated browser links |
 | `src-tauri/capabilities/` | Tauri ACL capability declarations |
-| `src-tauri/tauri.conf.json` | Window, CSP, and bundling configuration |
+| `src-tauri/tauri.conf.json` | Bundle metadata, WebView window and CSP configuration |
 | `crates/usbpd-parser/` | USB-PD message decoding |
 | `crates/km003c/` | POWER-Z Bulk, AdcQueue, CDC, and protocol detection |
 | `crates/witrn-hid/` | WITRN HID device wrapper |
-| `src/` | Frontend sources (native ES modules) |
+| `src/` | Shared dictionaries, defaults, notices, icons and WebView ES modules |
 | `out/` | Generated `frontendDist` (untracked) |
 | `tools/showcase/` | Virtual devices and screenshot tooling (not shipped) |
 | `test/` | Frontend unit tests (`node --test`) |
@@ -82,7 +91,26 @@ flowchart TB
 | `temperature-example/` | External TCP temperature server examples in Python |
 | `docs/` | Documentation |
 
-Root `Cargo.toml` centralizes `version`, `edition = 2021`, `rust-version = 1.85`, and shared dependencies (`serde`, `serde_json`, `hidapi 2.6`, `chrono 0.4`).
+The workspace manifest defines the shared version and dependencies. After `out/` is built, `build.rs` invokes Node to read `i18n.js` and `state.js` and generates dictionaries, default settings and the icon table. Windows builds use Rust GNU and Zig CC through `scripts/native.mjs`.
+
+## Native GPUI window
+
+The main window in `desktop/mod.rs` opens at 1280 × 800 with a minimum of 900 × 600. `shell.rs` and `theme.rs` provide navigation, toolbars, status and themes. Monitor keeps the readings on the left, plot on the right and timeline below. PD supports stacked and side-by-side panes. Protocol control keeps the command history on the right. Settings has a section index. `input.rs` converts between UTF-8 boundaries and platform UTF-16 selections for composition and clipboard editing.
+
+### Acquisition and painting
+
+1. `stream_commands.rs` passes `Output::Native` to the acquisition and CDC workers. On the consumer thread, `Feed::consume` checks the generation, continuous sequence and recording segment. It updates the preview, raw columns and integrals before publishing `consumed`. Segment zero updates only the preview. The reader seals the current window for pause and rate changes. Segment changes wait for consumption through the barrier sequence.
+2. `Capture` measures auto-pause duration using monotonic arrival times and compares current and power by magnitude. It warns at 90% capacity and requests a segment change at the limit. Pause and end notices bypass the display timer.
+3. `Recording` shares 4,096-point pages across snapshots using `Arc`. A shared tail is copied on write. Constant columns compare f64 bit patterns to preserve signed zero and missing values. Each 32-point tile stores extrema, source indices and validity bits. Groups of 256 points aggregate extrema. Dense time buckets keep both endpoints and the earliest extrema in source order, breaking lines across missing samples.
+4. In `chart/paint.rs` the plot and overview share one snapshot and cache their textures separately. The main plot starts rasterizing with the previous bounds while GPUI lays out the window. Paint checks the final dimensions, time range and trace parameters and rerenders on a mismatch. `recording/plot.rs` uses up to four workers on disjoint column strips. GPUI paints axes, markers, handles and cursor separately. Cursor, statistics and exports read raw samples.
+5. Wheel changes within a single dispatch share one scene update. During a drag, early scene preparation runs at most once every 4 ms and the final move also requests a refresh. Gestures freeze the vertical scale and overview bounds. Settling refreshes range statistics and resumes live follow when pinned. Ordinary snapshot refreshes use minimum intervals of 16 ms in Monitor, 80 ms on other pages and 250 ms while hidden.
+
+### Files and sessions
+
+- `desktop/files.rs` captures a CSV snapshot and a PD sequence boundary when the user selects the destination. Workers stream into same-directory temporary files. Paired exports stage both files before committing each in turn. A failure committing the second file identifies the first saved file.
+- `desktop/pd.rs` shares 512-row pages for virtual lists, filtering and exports. A notification carries the generation and high-water mark. Recovery pages through that boundary and detail lookups check the generation. Import decodes frames into a private log before publishing a new generation and also accepts legacy metadata-only entries. Separators consume no sequence numbers.
+- `desktop/protocol/` queues commands on the existing KM003C session and waits in the background. Selecting a detection result, history entry or PDO fills the form. `desktop/reports/` freezes measurement or detection data when the panel opens. Measurement reports use `video_export`. `video_export/protocol.rs` draws detection reports on a native canvas.
+- `desktop/files/recovery.rs` locks the live recovery CSV exclusively. Checkpoints append new rows and patch a fixed-width header. Editing an earlier marker writes a complete replacement before retiring the previous file. Closing asynchronously joins producers before consumers, checks the real final receipt, writes the last checkpoint and calls `finish_shutdown` to reconcile produced, consumed and final sequences. Failures preserve recoverable data.
 
 ## Backend
 
@@ -95,7 +123,7 @@ Hosts application state and device/module command registration under a **lock on
 
 ### Thread model
 
-Each device connection owns an acquisition reader and an IPC sender; POWER-Z adds a dedicated CDC control thread:
+Each connection has a reader and a batching consumer. POWER-Z adds a dedicated CDC control thread.
 
 ```mermaid
 ---
@@ -108,12 +136,15 @@ config:
 flowchart TB
   READER["Acquisition reader<br/>HID / Bulk decode & window"]
   QUEUE["Bounded channel cap=4096<br/>PD pending 256 / backend log"]
-  EMITTER["IPC sender<br/>Batch forward<br/>Final receipt"]
+  EMITTER["Consumer<br/>Batching, flow control, final receipt"]
   CDC["POWER-Z CDC control thread<br/>Trigger & protocol detection"]
-  WV["WebView frontend<br/>Charts / stats / recovery spool"]
+  UI["GPUI window"]
+  WV["Optional WebView window"]
 
   READER -.->|"VoltageCache / PdoCache"| CDC
   QUEUE --> EMITTER
+  EMITTER -->|"Feed · snapshots and notices"| UI
+  CDC <-->|"Commands and progress"| UI
   EMITTER -->|"device-data-batch<br/>pd-data-batch"| WV
   WV -->|"ack_device_stream<br/>abandon_device_stream"| EMITTER
   READER -->|"Sample window / PD frames"| QUEUE
@@ -121,11 +152,11 @@ flowchart TB
 ```
 
 - **Acquisition reader**: WITRN blocks on HID reports and drains host-queued reports nonblockingly; POWER-Z reads Vendor Bulk / AdcQueue (polled ADC uses `vbus_instant_v()` and `ibus_instant_a()` and computes `voltage × current`). Frames are averaged per cadence grid window (mean voltage, current, power, D+/D−, retaining per-frame current magnitude means; newest timestamp, CC, and temperature) into a 4096-item bounded channel. PD events use a 256-entry pending buffer when full while remaining in the backend log. Acquisition stops with an error at 8192 unacknowledged samples.
-- **IPC sender**: blocks when idle and starts its batching deadline on the first arriving item, emitting `device-data-batch` (up to 64 points or `clamp(4 × interval, 8 ms, 50 ms)`) and `pd-data-batch`. The frontend confirms via `ack_device_stream`; shutdown drains queued items before sending the final receipt and disconnect event.
+- **Batch consumer** waits while idle and starts the batch deadline on the first item, up to 64 samples or `clamp(4 × interval, 8 ms, 50 ms)`. The native window uses `Feed`. The optional WebView uses `device-data-batch`, `pd-data-batch` and `ack_device_stream`. The consumer drains queued items before the final receipt.
 - **macOS background keep-alive and timestamp back-projection**: main windows set `backgroundThrottling: "disabled"` (macOS 14+); active readers hold an `NSProcessInfo` `LatencyCritical` activity (`src-tauri/src/app_nap.rs`) to opt out of App Nap, switching seamlessly to an idle-sleep-preventing activity during nonzero recording segments. Late-wakeup WITRN bursts are drained by `HidSource` and spread back by `acquire::stamp_drained` at ≤ 10 ms intervals; segment and rate transitions run `HidSource::barrier` and `seal_boundary`.
-- **Ordered shutdown and terminal retirement**: `BackgroundTask::stop()` always stops **producers before consumers**; `shutdown` is `#[tauri::command(async)]` to avoid main-thread emit deadlocks and destroys the window instead of calling `close()` (preventing exit loops). Once a stream fails terminally and stops its producer, the frontend calls `abandon_device_stream` to retire the joined session without faking `consumed` ACKs, keeping disconnect, reconnect, and quit reachable.
+- **Ordered shutdown and terminal retirement** both hosts stop producers before joining consumers. Explicit retirement requires a stopped, joined session with a final receipt and preserves the actual `consumed` value. The WebView host destroys its window via asynchronous `shutdown` to keep the main thread responsive.
 
-### Tauri commands
+### Tauri commands for the optional WebView
 
 | Command | Purpose |
 | --- | --- |
@@ -158,11 +189,13 @@ Reads fixed 1024-byte chunks into a 256-byte incremental line buffer (including 
 
 Resolves physical USB topology ports (e.g., `4-4`) to distinguish identical meters sharing batch serial numbers: Windows (`CM_Get_DevNode_PropertyW` + `DEVPKEY_Device_LocationPaths`), Linux (unprivileged sysfs walk over `/sys/class/hidraw/<name>/device` `devpath`), and macOS (`get_location_id`).
 
-### `src/protocol-report*.js`
+### WebView · `src/protocol-report*.js`
 
 Draws protocol detection reports onto a 1920×1080 logical Canvas styled from bundled CSS tokens without toggling the live UI theme. Deep-copies the run snapshot on dialog open (`DetectionReport.pdos` holds independently read PDOs with SPR AVS bands; `TriggerPdo.max_power_mw` separates reported PDP from Vmax×I reference power) and saves via `png_export_pick` staging/commit. Settings persist separately in `protocolReportExport`.
 
 ### `src-tauri/src/video_export.rs`
+
+The native host builds the payload from frozen pages in `desktop/reports/payload.rs`, with at most 256 buckets × 10 points in the overview. Image and video exports share one worker slot. The GPUI host polls progress every 125 ms. The WebView path follows.
 
 Unifies PNG image and short video exports under Monitor's **Export report** button, sharing frozen snapshots, a single `lapower-video` background slot, backend-owned native destination tickets (`video_export_pick` writes a hidden same-directory staging file and renames atomically on success), 500 ms status polling, and a ≤ 2 s `shutdown` cancellation wait:
 
@@ -192,6 +225,8 @@ POWER-Z Interface 0 Vendor Bulk + CDC control: `protocol::auth` (AES-128-ECB), `
 > Displayed Wh and mAh **ignore meter accumulators**, integrating magnitude-aware frontend samples while skipping gaps > `max(2 s, 8 × nominal interval)` to exclude pauses, support range stats, and allow unified reset.
 
 ## Frontend
+
+This section covers the reference host started with `npm run dev:webview`. See [Native GPUI window](#native-gpui-window) for the default frontend.
 
 `src/` holds plain ES Modules targeting `out/` (`no devUrl`, rebuild and relink after source changes; `withGlobalTauri: true`, types in `src/global.d.ts`, `// @ts-check` enabled). Build copies `src-tauri/icons/128x128@2x.png` to `out/assets/app-icon.png`; About reads `src/third-party-components.json` and loads `src/legal-notices.json` on demand.
 
@@ -251,6 +286,8 @@ flowchart TB
 Range statistics serialize on one reusable Worker (transferring and returning ≤ 4096-row scratch chunks without moving source columns); PD filtering/recovery coalesce and cancel DOM commits while hidden; image/video reports share `video-projection.js`'s ~1.5 ms cooperative kernel over frozen snapshots.
 
 ## Data flow
+
+The following diagram shows the optional WebView host and its Tauri IPC sequence.
 
 ```mermaid
 ---
@@ -313,7 +350,11 @@ Power is computed as `voltage × current`; ±20 A accommodates overshoot, out-of
 
 ## Tests
 
-### Frontend — `test/`
+### Native window and reference host
+
+`cargo test -p lapower` covers consumption and final receipts, segments and gaps, CSV round trips, PD export boundaries and recovery writes. `--features webview` adds file and session tests for the older IPC path. See [Performance benchmarks and limits](PERFORMANCE.md) for window and algorithm measurements.
+
+### WebView and shared assets · `test/`
 
 `npm test` (`node --test`) verifies pure logic, data pipelines, protocol/file contracts, CSP, release sync, and critical regressions (see `npm test` output for exact counts and [Testing and regression boundaries](DEVELOPMENT.md#testing-and-regression-boundaries) for test policy):
 
@@ -340,6 +381,8 @@ CI runs `cargo test --workspace`, `cargo fmt --check --all`, workspace Clippy, a
 Physical HID/Bulk meters and external TCP temperature servers require manual verification. `tools/showcase/server.mjs` injects a virtual bridge for local previews only without entering `src/` or shipped builds (see [Development showcase](DEVELOPMENT.md#development-showcase)).
 
 ## Security boundaries
+
+GPUI uses native file choosers and a document path supplied at launch. Recovery operations target regular files in the app cache with recognized names and exclusive access. Backgrounds are limited to 25 MiB PNG, JPEG or WebP files with format and size checks during decoding. Update checks are manual. Project links share the allowlisted destinations in `updates.rs`. The following CSP and capabilities apply to the WebView.
 
 - **CSP**: `img-src` allows `'self'`, `data:` (for locally validated custom backgrounds), `asset:`, `https://asset.localhost`, and `blob:`; `connect-src` allows `'self'` and IPC; `script-src`/`style-src` are `'self'` without `'unsafe-inline'` (Tauri injects script hashes and style nonces at compile time).
 - **Minimal dialog and filesystem permissions**: `capabilities/default.json` grants only `dialog:allow-open`, `dialog:allow-save`, `store:default`, and needed `core:window:allow-*` / `decorum:allow-show-snap-overlay` permissions for the custom title bar (no frontend `fs:*` capabilities). Confirmations use `<dialog>`, and CSV/PD/text/report reads and writes use Rust file handles or single-use backend tickets (4 MiB chunk cap, no arbitrary path opens).

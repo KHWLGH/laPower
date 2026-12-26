@@ -15,10 +15,8 @@
 [![Downloads](https://img.shields.io/github/downloads/KHWLGH/laPower/total?style=flat-square)](https://github.com/KHWLGH/laPower/releases)
 [![Last commit](https://img.shields.io/github/last-commit/KHWLGH/laPower?style=flat-square)](https://github.com/KHWLGH/laPower/commits/main)
 
-[![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES%20Modules-F7DF1E?style=flat-square&logo=javascript&logoColor=black)](https://developer.mozilla.org/docs/Web/JavaScript)
-[![uPlot](https://img.shields.io/badge/charts-uPlot-6E7B8B?style=flat-square)](https://github.com/leeoniya/uPlot)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://github.com/zed-industries/gpui)
+[![Rust](https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)](#-ダウンロードとインストール)
 
 </div>
@@ -27,7 +25,7 @@
 
 laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデスクトップアプリです。USB HID または Vendor Bulk インターフェイスから測定フレームを読み取り、リアルタイム監視、長時間記録、USB-PD デコードをすべてローカル・オフラインで実行します。外部通信は手動の更新確認（GitHub）と、設定した TCP サーバーへの外部温度取得のみです。
 
-**Tauri v2** を採用し、バックエンドの **Rust** がデバイス通信・USB-PD 解析・バックグラウンドスレッドを管理し、フロントエンドは **標準 JavaScript ES Modules** と uPlot で構築しています（リリース時は esbuild でバンドル）。実行時フロントエンド依存関係はすべてリポジトリに同梱され、外部 CDN は使用しません。
+デスクトップ版は **Rust と GPUI** を採用し、モニター、PD 分析、プロトコル制御、設定を一つのネイティブウィンドウに表示します。Rust 側で測定データを記録し、グラフはそのスナップショットを直接参照します。アイコン、翻訳、ライセンスはすべて同梱しています。`npm run dev` で新版を起動できます。旧画面との比較には `npm run dev:webview` を使います。
 
 電圧・電流・電力・温度に加え、**D+ / D− / CC1 / CC2 信号線電圧**を記録し、**USB-PD メッセージをフィールド単位でデコード**して通知 PDO、要求 PPS 電圧、ネゴシエーション完了時刻を確認できます。
 
@@ -37,7 +35,7 @@ laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデス�
 
 ## 📸 画面プレビュー
 
-Windows 上の **0.3.2** における仮想デバイス・模擬データによる画面です（タイトルバー全体を含み、アプリの既定テーマはシステムに従います）。再生成手順は[開発用プレビュー](docs/ja/DEVELOPMENT.md#開発用プレビュー)を参照してください。
+レイアウトの参考として旧 WebView 版の画像を掲載しています。GPUI 版では配色、書体、操作部品が変わりました。Windows 上の **0.3.2** における仮想デバイス・模擬データによる画面です（タイトルバー全体を含み、アプリの既定テーマはシステムに従います）。再生成手順は[開発用プレビュー](docs/ja/DEVELOPMENT.md#開発用プレビュー)を参照してください。
 
 | ライトテーマ | ダークテーマ |
 | :---: | :---: |
@@ -80,9 +78,8 @@ Windows 上の **0.3.2** における仮想デバイス・模擬データによ�
 
 ### 高性能グラフ
 
-- uPlot と Canvas 2D / `OffscreenCanvas` 増分ピクセルバケットパイプラインにより、**8 曲線と厳密に整列した量子化 4 本の Y 軸**（電流 A、電圧 V、電力 W、温度 °C）および 2 段階補助グリッドを描画します。
-- 密な波形は増分 min/max ピクセルバケットと部分汚れ矩形再描画へ切り替わり、**100 万点でも滑らかにドラッグ可能**です。全データは分割列形式で保持し、履歴表示はキャンバス解像度に合わせた詳細を維持し、拡大で元の点を復元、ホバー時は二分探索で実サンプルを参照します。
-- 主グラフと下部タイムラインの両方でホイール横方向ズーム、ドラッグ移動、記録中の自動追従に対応します。毎秒 1000 回時は自動描画を約 10–20 fps に制御しつつ操作は独立更新し、極値インデックスを再利用します（詳細は[性能説明](docs/en/PERFORMANCE.md#measurement-and-hardware-limits)（英語）を参照）。
+- ネイティブグラフは **8 本の曲線と 4 本の整列した Y 軸**（A、V、W、°C）を表示します。密な区間は実時間で区切り、各区間の先頭、末尾、最小値、最大値と欠測部分を保持します。カーソル、統計、積算には元のサンプルを使います。
+- 主グラフとタイムラインでホイールズーム、ドラッグ移動、記録への追従ができます。操作中は縦軸と全体表示の時間範囲を固定し、操作後に新しいピークを反映します。[性能測定](docs/en/PERFORMANCE.md)（英語）を参照してください。
 - ツールチップに有効な表示チャンネルを表示し、`表示` パネルから表示切替・曲線の塗りつぶし（既定オンで保存）・塗り不透明度（0–100%）・色・太さ・上下ずらし（表示投影のみ変更）を調整できます。
 
 ### 記録とデータ互換性
@@ -96,7 +93,7 @@ Windows 上の **0.3.2** における仮想デバイス・模擬データによ�
 ### インターフェイス
 
 - タブ式ワークスペース（モニター／PD 分析／プロトコル制御／設定）とタイトルバー常設のデバイス接続欄により、どの画面からでも接続・切断できます。
-- **システムに従う／ライト／ダーク**の 3 テーマにすりガラス調デザインとアニメーションを備え、保存可能な**カスタム背景画像**（ローカル PNG／JPEG／WebP、既定壁紙なし）と不透明度・ぼかし調整に対応します。
+- **システム／ライト／ダーク**の配色に、暖かみのある白とグラファイト、オレンジのアクセント、等幅の数値とレベルメーターを使っています。ローカルの PNG、JPEG、WebP を背景に設定し、不透明度とぼかしを調整できます。
 - **English・简体中文・繁體中文・日本語**の 4 言語を接続・記録・グラフ状態を保ったまま即時切替でき、システムロケール自動検出に対応します（規則は[言語の選択](docs/ja/DEVELOPMENT.md#言語の選択)を参照）。
 - **UI スケール 50–200%**。macOS は標準ウィンドウボタン、Windows は Win11 スナップレイアウト、Windows／Linux は右側のウィンドウボタンを使用します。
 
@@ -116,7 +113,7 @@ WITRN は VID `0x0716` で列挙するため、表にないモデルや派生フ
 
 旧名称 WITRN-RS から `io.github.khwlgh.lapower` へ移行し、設定・キャッシュは分離されています（旧設定は自動移行しませんが、既存 CSV と PD キャプチャは読み込み可能です）。
 
-- **Windows 10／11（x64）**：[Releases](https://github.com/KHWLGH/laPower/releases/latest) から `.msi`、`.exe`（NSIS）、またはポータブル版 `*_windows-x64_portable.zip`（展開して `laPower.exe` を実行、Microsoft Edge WebView2 Runtime が必要）を取得します。標準 HID／WinUSB を使用するため通常は追加ドライバー不要です（未署名のため初回 SmartScreen が表示される場合があります）。
+- **Windows 10／11（x64）**：[Releases](https://github.com/KHWLGH/laPower/releases/latest) から `.msi`、`.exe`（NSIS）、またはポータブル版 `*_windows-x64_portable.zip`（展開して `laPower.exe` を実行、GPUI 版は Direct3D 11 を使用し、旧版は WebView2 が必要）を取得します。標準 HID／WinUSB を使用するため通常は追加ドライバー不要です（未署名のため初回 SmartScreen が表示される場合があります）。
 - **macOS 12+**：Intel Mac は `macos-x64` `.dmg`、Apple Silicon は `macos-arm64` `.dmg` を開き `laPower.app` を Applications へコピーします。ad-hoc 署名のみのため、初回 Gatekeeper 遮断時は「システム設定 → プライバシーとセキュリティ」で許可してください。ビルド詳細と互換範囲は[macOS でのビルド](docs/ja/DEVELOPMENT.md#macos-でのビルド)を参照してください。
 - **Linux（x64）**：`linux-x64` の `.deb`（`sudo apt install ./laPower_<version>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<version>_linux-x64.rpm`）、または `.AppImage`（`chmod +x` 後に実行、FUSE 2 が必要な場合あり）を利用します。接続前に [udev ルール](docs/ja/DEVELOPMENT.md#udev-ルール必須)を設定してください。`SHA256SUMS` で全 8 パッケージを検証できます。
 
@@ -134,7 +131,7 @@ WITRN は VID `0x0716` で列挙するため、表にないモデルや派生フ
 | ドキュメント | 内容 |
 | --- | --- |
 | [使用ガイド](docs/ja/USAGE.md) | 各操作・全設定、CSV／PD キャプチャ形式、よくある質問 |
-| [技術アーキテクチャ](docs/en/ARCHITECTURE.md)（英語） | スレッドモデル、Tauri コマンド、データフロー、HID 構造、テスト・セキュリティ境界 |
+| [技術アーキテクチャ](docs/en/ARCHITECTURE.md)（英語） | スレッドモデル、GPUI ウィンドウ、データフロー、HID 構造、テスト・セキュリティ境界 |
 | [開発とビルド](docs/ja/DEVELOPMENT.md) | 環境、ビルドコマンド、CI、Linux／macOS ビルド、外部温度サービス、貢献方法 |
 | [性能ベンチマークと限界](docs/en/PERFORMANCE.md)（英語） | グラフスケジューリング、データ完全性、性能測定、実機検証の限界 |
 | [変更履歴](CHANGELOG.md)（英語／簡体字中国語） | バージョン索引、2 言語のノートと過去の中国語アーカイブ |
@@ -174,5 +171,5 @@ Copyright (C) 2026 KHWLGH
 
 - [問題・提案の報告](https://github.com/KHWLGH/laPower/issues)
 - [WITRN 公式サイト](https://www.witrn.com/)
-- [Tauri 公式ドキュメント](https://tauri.app/)
+- [GPUI](https://github.com/zed-industries/gpui)
 - [Rust 公式サイト](https://www.rust-lang.org/)

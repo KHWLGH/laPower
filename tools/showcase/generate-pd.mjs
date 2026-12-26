@@ -56,8 +56,10 @@ fn main() {
 `,
 );
 const { stdout } = await promisify(execFile)(
-  'cargo',
+  process.execPath,
   [
+    'scripts/native.mjs',
+    'cargo',
     'run',
     '--quiet',
     '--manifest-path',

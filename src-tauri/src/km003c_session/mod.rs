@@ -20,13 +20,13 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::events::Output;
 use km003c::meter::{self, Meter, Step};
 use km003c::protocol::pd::PdEventKind;
 use km003c::protocol::{Attribute, DataResponse, QueueSample};
 use km003c::transport::{self, bulk};
 use km003c::trigger::{wire_pdos, PdoCache, TriggerSession};
 use km003c::StopSignal;
-use tauri::{AppHandle, Emitter};
 
 use self::clock::{next_on_grid, queue_timestamps, QueueClock, QueueDiagnostics};
 use self::mapper::{map_adc, map_queue, witrn_pd_frame};
@@ -114,7 +114,7 @@ pub(crate) fn connect(
     path: &str,
     location: &str,
     state: &AppState,
-    app: AppHandle,
+    app: Output,
 ) -> Result<stream::Open, String> {
     let (bus_id, address) = parse_location(location)?;
     let info = device_infos()
@@ -184,7 +184,7 @@ struct Km003cSource {
     next_poll: Instant,
     trigger_tx: mpsc::Sender<TriggerMsg>,
     pdo_cache: PdoCache,
-    app: AppHandle,
+    app: Output,
     sample_rate: Arc<AtomicU64>,
     /// HardwareID is stable for the physical meter. Keep it across queue restarts and
     /// USB re-enumeration so a rate toggle does not repeat the encrypted memory exchange.

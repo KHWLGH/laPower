@@ -15,10 +15,8 @@
 [![Downloads](https://img.shields.io/github/downloads/KHWLGH/laPower/total?style=flat-square)](https://github.com/KHWLGH/laPower/releases)
 [![Last commit](https://img.shields.io/github/last-commit/KHWLGH/laPower?style=flat-square)](https://github.com/KHWLGH/laPower/commits/main)
 
-[![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES%20Modules-F7DF1E?style=flat-square&logo=javascript&logoColor=black)](https://developer.mozilla.org/docs/Web/JavaScript)
-[![uPlot](https://img.shields.io/badge/charts-uPlot-6E7B8B?style=flat-square)](https://github.com/leeoniya/uPlot)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://github.com/zed-industries/gpui)
+[![Rust](https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)](#-download-and-installation)
 
 </div>
@@ -27,7 +25,7 @@
 
 laPower is a desktop companion for WITRN USB power meters and POWER-Z KM003C/KM002C. It reads measurement frames via USB HID or a vendor Bulk interface and handles live monitoring, long-duration recording, and USB-PD decoding locally and offline. Only manual update checks contact GitHub, and external temperature sources connect to a configured server over TCP.
 
-Built on **Tauri v2**, it uses **Rust** for device communication, USB-PD parsing, and background thread lifecycles. The frontend is **plain JavaScript ES Modules** with uPlot charts, bundled by esbuild for release. All runtime frontend dependencies are vendored in the repository with no external CDN requests.
+The desktop app uses **Rust and GPUI** for Monitor, PD Analysis, Protocol Control, and Settings. A Rust consumer records device samples and supplies snapshots directly to the plots. Icons, translations, and licenses ship offline. Run `npm run dev` for the native window or `npm run dev:webview` to compare with the previous frontend.
 
 Besides voltage, current, power, and temperature, laPower records **D+ / D− / CC1 / CC2 signal voltages** and **decodes captured USB-PD messages field by field**, showing advertised charger PDOs, requested PPS voltages, and exact negotiation timestamps.
 
@@ -37,7 +35,7 @@ Besides voltage, current, power, and temperature, laPower records **D+ / D− / 
 
 ## 📸 Interface preview
 
-Screenshots below show version **0.3.2** on Windows using simulated devices and data (retaining the full title bar; the app follows the system theme by default). See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
+The previous WebView screenshots show the layout for comparison. GPUI uses new colors, typography, and controls. Screenshots below show version **0.3.2** on Windows using simulated devices and data (retaining the full title bar; the app follows the system theme by default). See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
 
 | Light theme | Dark theme |
 | :---: | :---: |
@@ -80,9 +78,8 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 
 ### High-performance charts
 
-- uPlot with a Canvas 2D / `OffscreenCanvas` incremental pixel-bucket pipeline renders **8 curves and 4 strictly aligned quantized Y axes** (current A, voltage V, power W, temperature °C) with two-level minor grids.
-- Dense windows switch to incremental min/max pixel buckets and dirty-rectangle updates, keeping **million-point histories draggable**; complete data remains in chunked column storage, playback preserves pixel-level detail, zooming restores original points, and hover binary-searches raw samples.
-- Wheel horizontal zoom, drag-to-pan, and live-follow work on both the main plot and timeline overview; at 1000 samples/s automatic drawing runs at ~10–20 fps while interaction refreshes independently and reuses historical extrema indexes (see [Performance notes](docs/en/PERFORMANCE.md#measurement-and-hardware-limits)).
+- Native plots support **8 traces and 4 aligned axes** (A, V, W, °C). Dense regions retain the first, last, minimum, and maximum samples per time bucket and preserve gaps. Cursor values, statistics, and energy use the original samples.
+- Zoom with the wheel, drag to pan, or follow the recording on the plot and timeline. Vertical axes and overview bounds stay fixed during a gesture and catch up after release. See [performance measurements](docs/en/PERFORMANCE.md).
 - Hover tooltips display active finite channels, and the `Display` panel adjusts per-channel visibility, curve shading (enabled and persisted by default), fill opacity (0–100%), color, line thickness, and vertical offset (`Y offset`) without altering stored samples.
 
 ### Recording and interoperability
@@ -96,7 +93,7 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 ### Interface
 
 - Tabbed workspaces (Monitor / PD analysis / Protocol control / Settings) with title-bar device connection available everywhere; Protocol control stays visible and activates on supported POWER-Z connections.
-- **Follow system / Light / Dark** themes with Fluent UI-aligned frosted-glass surfaces, smooth transitions, optional persistent **custom background image** (local PNG/JPEG/WebP, no bundled default wallpaper), and adjustable backdrop opacity and blur.
+- **System / Light / Dark** themes use warm white, graphite, and orange accents, monospaced readings, and segmented meters. Choose a local PNG, JPEG, or WebP background with adjustable opacity and blur.
 - Live **English, 简体中文, 繁體中文, 日本語** UI switching without dropping connections, recordings, or chart state, with automatic system locale detection (see [Language selection](docs/en/DEVELOPMENT.md#language-selection)).
 - **UI scale 50–200%**; macOS uses native window controls, Windows keeps Win11 Snap Layouts support, and Windows/Linux place window controls on the right.
 
@@ -116,7 +113,7 @@ WITRN enumeration uses VID `0x0716`, so unlisted models or firmware variants als
 
 Formerly named WITRN-RS, laPower uses the identifier `io.github.khwlgh.lapower` with separate settings and cache directories (old settings are not migrated automatically; existing CSV and PD files remain importable).
 
-- **Windows 10/11 (x64)**: download the `.msi`, `.exe` (NSIS), or portable `*_windows-x64_portable.zip` (extract and run `laPower.exe`; requires Microsoft Edge WebView2 Runtime) from [Releases](https://github.com/KHWLGH/laPower/releases/latest). System HID/WinUSB drivers typically bind automatically; unsigned installers may trigger SmartScreen on first run.
+- **Windows 10/11 (x64)**: download the `.msi`, `.exe` (NSIS), or portable `*_windows-x64_portable.zip` (extract and run `laPower.exe`; GPUI uses Direct3D 11, earlier builds require WebView2) from [Releases](https://github.com/KHWLGH/laPower/releases/latest). System HID/WinUSB drivers typically bind automatically; unsigned installers may trigger SmartScreen on first run.
 - **macOS 12+**: download `macos-x64` `.dmg` for Intel or `macos-arm64` `.dmg` for Apple Silicon and drag `laPower.app` to Applications. Builds use ad-hoc signing; if Gatekeeper blocks first launch, allow it in System Settings → Privacy & Security. See [Building on macOS](docs/en/DEVELOPMENT.md#building-on-macos) for build details and acceptance limits.
 - **Linux (x64)**: download `linux-x64` `.deb` (`sudo apt install ./laPower_<version>_linux-x64.deb`), `.rpm` (`sudo dnf install ./laPower_<version>_linux-x64.rpm`), or `.AppImage` (`chmod +x` and run; may require FUSE 2). Configure [udev rules](docs/en/DEVELOPMENT.md#udev-rules-required) before connecting a meter. Verify all eight packages with `SHA256SUMS`.
 
@@ -134,7 +131,7 @@ See the [User guide](docs/en/USAGE.md) for every control, setting, and file form
 | Document | Contents |
 | --- | --- |
 | [User guide](docs/en/USAGE.md) | Every interface control, all settings, CSV/PD capture formats, and troubleshooting |
-| [Architecture](docs/en/ARCHITECTURE.md) | Thread model, Tauri commands, data flow, HID layouts, tests, and security boundaries |
+| [Architecture](docs/en/ARCHITECTURE.md) | Thread model, GPUI window, data flow, HID layouts, tests, and security boundaries |
 | [Development and build](docs/en/DEVELOPMENT.md) | Requirements, build commands, CI gates, Linux/macOS builds, external temperature service, and contributing |
 | [Performance benchmarks and limits](docs/en/PERFORMANCE.md) | Chart scheduling, data integrity, benchmarks, and hardware limits |
 | [Changelog](CHANGELOG.md) | Version index, bilingual release notes, and earlier Chinese archives |
@@ -174,5 +171,5 @@ This copyright notice covers only KHWLGH's own contributions. Other authors reta
 
 - [Report an issue or suggestion](https://github.com/KHWLGH/laPower/issues)
 - [WITRN website](https://www.witrn.com/)
-- [Tauri documentation](https://tauri.app/)
+- [GPUI](https://github.com/zed-industries/gpui)
 - [Rust website](https://www.rust-lang.org/)

@@ -26,7 +26,7 @@ const result = {
   provenance: before,
   limitations: 'Actual WebView2; synthetic source, held scheduler tasks, no physical meter or presentation timestamps.',
 };
-const child = spawn(resolve(config.exe), [], {
+const child = spawn(resolve(config.exe), ['--webview'], {
   windowsHide: true,
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${config.port}` },
   stdio: 'ignore',

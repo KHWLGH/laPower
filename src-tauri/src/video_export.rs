@@ -10,7 +10,8 @@
 //! Only one encode runs at a time. Media Foundation sinks are not reentrant across threads,
 //! and a queued second job would silently double the disk and CPU the user just asked for.
 
-mod model;
+pub(crate) mod model;
+pub(crate) mod protocol;
 mod scene;
 // Portable backend: skia draws, OpenH264 (or VideoToolbox on macOS) encodes and the muxer writes
 // the container. Windows only compiles it for tests, where it exercises the same code path.
@@ -43,6 +44,7 @@ use std::time::Duration;
 #[cfg(not(windows))]
 use portable::Encoder as _;
 use serde::Serialize;
+#[cfg(feature = "webview")]
 use tauri::{AppHandle, State};
 
 use crate::app_error::AppError;
@@ -92,7 +94,7 @@ pub(crate) struct VideoExports(Mutex<VideoSlot>);
 #[derive(Serialize)]
 pub(crate) struct PickedVideoTarget {
     /// Single-use claim on the destination. The frontend never sends a path.
-    ticket: String,
+    pub(crate) ticket: String,
     name: String,
 }
 
@@ -114,7 +116,7 @@ impl VideoExports {
             .map_err(|_| error(ENCODE_FAILED, "video export state is poisoned"))
     }
 
-    fn remember_target(&self, path: PathBuf) -> Result<PickedVideoTarget, AppError> {
+    pub(crate) fn remember_target(&self, path: PathBuf) -> Result<PickedVideoTarget, AppError> {
         let name = path
             .file_name()
             .map(|value| value.to_string_lossy().into_owned())
@@ -182,7 +184,7 @@ impl VideoExports {
         true
     }
 
-    fn status(&self, id: &str) -> Result<VideoStatus, AppError> {
+    pub(crate) fn status(&self, id: &str) -> Result<VideoStatus, AppError> {
         self.lock()?
             .job
             .as_ref()
@@ -191,11 +193,12 @@ impl VideoExports {
             .ok_or_else(|| error(JOB_UNKNOWN, "the video job was replaced or never existed"))
     }
 
-    fn current(&self) -> Result<Option<VideoStatus>, AppError> {
+    #[cfg(feature = "webview")]
+    pub(crate) fn current(&self) -> Result<Option<VideoStatus>, AppError> {
         Ok(self.lock()?.job.as_ref().map(|job| job.status.clone()))
     }
 
-    fn cancel(&self, id: &str) -> Result<VideoStatus, AppError> {
+    pub(crate) fn cancel(&self, id: &str) -> Result<VideoStatus, AppError> {
         let mut slot = self.lock()?;
         let job = slot
             .job
@@ -372,7 +375,7 @@ fn ensure_image_space(target: &Path, payload: &VideoPayload) -> Result<(), AppEr
 /// Probed on demand and cached per combination for the rest of the process: a probe is a real
 /// one-frame encode, so probing all 24 combinations up front is both slow and exposed to any
 /// adapter/driver hiccup. The dialog asks for the combination the user is actually looking at.
-#[tauri::command(async)]
+#[cfg_attr(feature = "webview", tauri::command(async))]
 pub(crate) fn video_export_capability(options: VideoOptions) -> Result<VideoCapability, AppError> {
     options
         .validate()
@@ -465,6 +468,7 @@ fn unavailable_reason(options: &VideoOptions) -> Option<String> {
 }
 
 /// Ask where the report goes. The path stays here: the frontend only receives a claim.
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) async fn video_export_pick(
     default_name: String,
@@ -511,10 +515,18 @@ pub(crate) async fn video_export_pick(
 }
 
 /// Start encoding a frozen payload into the picked destination.
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) async fn video_export_start(
     request: VideoStartRequest,
     state: State<'_, AppState>,
+) -> Result<VideoStatus, AppError> {
+    start_export(request, &state)
+}
+
+pub(crate) fn start_export(
+    request: VideoStartRequest,
+    state: &AppState,
 ) -> Result<VideoStatus, AppError> {
     request
         .payload
@@ -776,6 +788,7 @@ fn portable_encode(
     })
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) fn video_export_status(
     id: String,
@@ -784,6 +797,7 @@ pub(crate) fn video_export_status(
     state.video_exports.status(&id)
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) fn video_export_current(
     state: State<'_, AppState>,
@@ -791,6 +805,7 @@ pub(crate) fn video_export_current(
     state.video_exports.current()
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) fn video_export_cancel(
     id: String,

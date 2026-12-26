@@ -15,10 +15,8 @@
 [![Downloads](https://img.shields.io/github/downloads/KHWLGH/laPower/total?style=flat-square)](https://github.com/KHWLGH/laPower/releases)
 [![Last commit](https://img.shields.io/github/last-commit/KHWLGH/laPower?style=flat-square)](https://github.com/KHWLGH/laPower/commits/main)
 
-[![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES%20Modules-F7DF1E?style=flat-square&logo=javascript&logoColor=black)](https://developer.mozilla.org/docs/Web/JavaScript)
-[![uPlot](https://img.shields.io/badge/charts-uPlot-6E7B8B?style=flat-square)](https://github.com/leeoniya/uPlot)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://github.com/zed-industries/gpui)
+[![Rust](https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)](#-下載與安裝)
 
 </div>
@@ -27,7 +25,7 @@
 
 laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM002C 的桌面上位機。應用程式透過 USB HID 或廠商 Bulk 介面讀取測量訊框，並在本機離線完成即時顯示、長時記錄與 USB-PD 逐欄位解碼；僅手動檢查更新會連線 GitHub，外部溫度來源則透過 TCP 連線至設定的伺服器。
 
-技術上基於 **Tauri v2**：後端採用 **Rust** 負責裝置通信、USB-PD 解析與背景執行緒生命週期管理；前端使用**原生 JavaScript ES Modules** 與 uPlot 圖表，發佈時由 esbuild 打包合併。所有執行階段前端相依套件皆已內建於儲存庫，不從外部 CDN 載入資源。
+桌面版採用 **Rust + GPUI**。監控、PD 分析、協定控制與設定共用一個原生視窗。擷取執行緒將資料交給 Rust 消費端，圖表直接讀取分塊快照。圖示、翻譯與授權條款全文均隨程式離線提供。執行 `npm run dev` 可查看新版，`npm run dev:webview` 可啟動舊介面進行對照。
 
 除常規的電壓、電流、功率與溫度外，laPower 還會記錄 **D+ / D− / CC1 / CC2 四條訊號線電壓**，並將擷取到的 **USB-PD 報文逐欄位展開**：可直觀檢視充電器廣播的 PDO、裝置請求的 PPS 電壓以及協商完成的毫秒時刻。
 
@@ -37,7 +35,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 ## 📸 介面預覽
 
-以下截圖基於 Windows 平台 **0.3.2** 版本，使用虛擬裝置與模擬資料產生（保留完整標題列，軟體預設跟隨系統主題）。重新產生整套截圖見 [開發展示工具](docs/zh-TW/DEVELOPMENT.md#開發展示工具)。
+以下截圖保留舊版 WebView 的版面配置供對照。GPUI 版的配色、字型與控制項已更新。以下截圖基於 Windows 平台 **0.3.2** 版本，使用虛擬裝置與模擬資料產生（保留完整標題列，軟體預設跟隨系統主題）。重新產生整套截圖見 [開發展示工具](docs/zh-TW/DEVELOPMENT.md#開發展示工具)。
 
 | 淺色主題 | 深色主題 |
 | :---: | :---: |
@@ -80,9 +78,8 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 ### 高效能圖表
 
-- 基於 uPlot 與 Canvas 2D / `OffscreenCanvas` 增量像素桶渲染管線，支援 **8 條曲線與 4 條嚴格共線量化 Y 軸**（電流 A、電壓 V、功率 W、溫度 °C）及兩級密集子網格。
-- 密集波形自動切換增量 min/max 像素桶與局部髒矩形重繪，**百萬點仍可流暢拖動**；完整資料保留於分塊列式存儲中，回看保留畫布像素級細節，放大還原原始點，懸停透過二分搜尋讀取真實樣本。
-- 主圖與底部時間線導航器皆支援滾輪橫向縮放、拖動平移及錄製中的即時跟隨；1000 次/秒取樣時自動繪圖保持約 10–20 fps，縮放與互動獨立更新並複用歷史極值索引（詳見 [效能說明](docs/PERFORMANCE.md#测量与硬件边界)（簡體中文））。
+- 原生圖表支援 **8 條曲線、4 條對齊的 Y 軸**（電流 A、電壓 V、功率 W、溫度 °C）。密集區間依實際時間分桶，保留各欄首尾、極值與缺測斷線。游標、統計及積分讀取原始樣本。
+- 主圖與時間軸支援滾輪縮放、拖曳平移及錄製跟隨。手勢期間固定縱軸與總覽時間範圍，放開後納入新峰值。配對測量見[效能說明](docs/PERFORMANCE.md)（簡體中文）。
 - 懸停 tooltip 顯示目前啟用的有效通道，可在 `顯示` 面板獨立調整各通道顯隱、曲線陰影（預設開啟且狀態持久化）、填充不透明度（0–100%）、線條顏色、線寬與上下錯開（僅改變顯示投影）。
 
 ### 資料記錄與互通
@@ -96,7 +93,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 ### 介面
 
 - 多 Tab 工作區（監控 / PD 分析 / 協定控制 / 設定），裝置連線欄常駐標題列便於隨時連線／中斷；協定控制入口常駐，連接支援的 POWER-Z 後啟用操作。
-- 支援**跟隨系統 / 淺色 / 深色**主題，採用對齊 Fluent UI 的毛玻璃表面與過渡動效，並可選持久化**自訂本機背景圖片**（PNG / JPEG / WebP，不內建桌布）以及不透明度與模糊程度調整。
+- **系統 / 淺色 / 深色**主題採用暖白與石墨底色、橘色操作提示、等寬讀數及分段電平表。可以儲存本機 PNG、JPEG、WebP 背景及其透明度和模糊程度。
 - 支援**简体中文、繁體中文、English、日本語**四語即時切換（不中斷連線、記錄與圖表狀態），預設自動偵測系統語言（規則見 [語言選擇](docs/zh-TW/DEVELOPMENT.md#語言選擇)）。
 - 支援 **50–200% 介面縮放**；macOS 採用原生視窗按鈕，Windows 保留 Win11 貼齊版面配置支援，Windows / Linux 使用右側視窗控制按鈕。
 
@@ -116,7 +113,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 本專案原名 WITRN-RS；laPower 使用獨立應用識別碼 `io.github.khwlgh.lapower` 與設定／快取目錄，不自動遷移舊版設定，既有 CSV 與 PD 擷取檔案仍可直接匯入。
 
-- **Windows 10 / 11 (x64)**：至 [Releases](https://github.com/KHWLGH/laPower/releases/latest) 下載 `.msi`、`.exe`（NSIS）安裝包或免安裝便攜版 `*_windows-x64_portable.zip`（需系統已具備 Microsoft Edge WebView2 Runtime，解壓執行 `laPower.exe`）。通常無需額外安裝驅動；未簽章安裝包首次執行可能觸發 SmartScreen 提示。
+- **Windows 10 / 11 (x64)**：至 [Releases](https://github.com/KHWLGH/laPower/releases/latest) 下載 `.msi`、`.exe`（NSIS）安裝包或免安裝便攜版 `*_windows-x64_portable.zip`（GPUI 版使用 Direct3D 11，舊版需要 WebView2，解壓執行 `laPower.exe`）。通常無需額外安裝驅動；未簽章安裝包首次執行可能觸發 SmartScreen 提示。
 - **macOS 12+**：Intel Mac 下載 `macos-x64` `.dmg`，Apple Silicon（M1 及以後）下載 `macos-arm64` `.dmg`，將 `laPower.app` 拖入 Applications。建置採用 ad-hoc 簽章，首次遭 Gatekeeper 攔截時請至「系統設定 → 隱私與安全性」允許開啟；舊系統相容性與編譯說明見 [macOS 自行編譯](docs/zh-TW/DEVELOPMENT.md#macos-自行編譯)。
 - **Linux (x64)**：下載 `linux-x64` `.deb`（`sudo apt install ./laPower_<版本>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<版本>_linux-x64.rpm`）或 `.AppImage`（`chmod +x` 後執行，可能需要 FUSE 2）。連接儀表前須先設定 [udev 規則](docs/zh-TW/DEVELOPMENT.md#udev-規則必需)。發佈頁 `SHA256SUMS` 可校驗全部八個產物。
 
@@ -134,7 +131,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 | 文件 | 內容 |
 | --- | --- |
 | [使用指南](docs/zh-TW/USAGE.md) | 介面逐項說明、全部設定項、CSV 與 PD 擷取檔案格式、常見問題 |
-| [技術架構](docs/ARCHITECTURE.md)（簡體中文） | 執行緒模型、Tauri 命令、資料流、HID 報文佈局、測試與安全邊界 |
+| [技術架構](docs/ARCHITECTURE.md)（簡體中文） | 執行緒模型、GPUI 視窗、資料流、HID 報文佈局、測試與安全邊界 |
 | [開發與建置](docs/zh-TW/DEVELOPMENT.md) | 環境要求、建置命令、CI 門禁、Linux / macOS 自行編譯、外部溫度服務、參與貢獻 |
 | [效能基準與邊界](docs/PERFORMANCE.md)（簡體中文） | 圖表調度、資料完整性、效能測量與硬體邊界 |
 | [更新記錄](CHANGELOG.md)（英文／簡體中文） | 版本索引、雙語發佈說明與早期中文歸檔 |
@@ -174,5 +171,5 @@ Copyright (C) 2026 KHWLGH
 
 - [提交 Issue 或建議](https://github.com/KHWLGH/laPower/issues)
 - [維簡 (WITRN) 官方網站](https://www.witrn.com/)
-- [Tauri 官方文件](https://tauri.app/)
+- [GPUI](https://github.com/zed-industries/gpui)
 - [Rust 官方網站](https://www.rust-lang.org/)

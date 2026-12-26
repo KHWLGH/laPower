@@ -36,7 +36,7 @@ const result = {
   limitations:
     'Real retained KM003C history followed by live 1KSPS USB bulk acquisition and recovery-file writes. Current wiring is not a controlled alternating load. Seven channels were finite in the history; temperature was missing. Draw callbacks and rAF are not physical presentation timestamps.',
 };
-const child = spawn(resolve(config.exe), [], {
+const child = spawn(resolve(config.exe), ['--webview'], {
   windowsHide: true,
   env: {
     ...process.env,

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-only */
 /** Additional UI messages. Columns: English, Simplified Chinese, Traditional Chinese, Japanese. */
 export const messages = {
+  menuQuit: ['Quit laPower', '退出 laPower', '結束 laPower', 'laPower を終了'],
+  pdFilterCompact: ['Message type', '报文类型', '訊息類型', 'メッセージ種別'],
   protocolReportExport: ['Export image report', '导出图片报告', '匯出圖片報告', '画像レポートを出力'],
   protocolReportTitle: ['Protocol detection report', '协议检测报告', '協定偵測報告', 'プロトコル検出レポート'],
   protocolReportDescription: [
@@ -743,6 +745,12 @@ export const messages = {
   rangeEnd: ['Range end', '范围终点', '範圍終點', '範囲の終点'],
   pause: ['Pause', '暂停', '暫停', '一時停止'],
   resume: ['Resume', '继续', '繼續', '再開'],
+  pdCaptureFull: [
+    'PD capture stopped at 1,000,000 frames. Export and clear the log to continue.',
+    'PD 捕获已达 100 万帧上限并停止。请导出并清空日志后继续。',
+    'PD 擷取已達 100 萬幀上限並停止。請匯出並清空記錄後繼續。',
+    'PD キャプチャが 100 万フレームの上限に達して停止しました。エクスポートしてログを消去すると再開できます。',
+  ],
   pdExportTitle: ['Export PD capture', '导出 PD 捕获', '匯出 PD 擷取', 'PD キャプチャをエクスポート'],
   pdImportTitle: ['Import PD capture', '导入 PD 捕获', '匯入 PD 擷取', 'PD キャプチャをインポート'],
   csvFile: ['CSV file', 'CSV 文件', 'CSV 檔案', 'CSV ファイル'],
@@ -1006,6 +1014,12 @@ export const messages = {
     '设置存储不可用，本次会话的设置可能无法保存：{detail}',
     '設定儲存不可用，本次工作階段的設定可能無法儲存：{detail}',
     '設定ストレージを利用できません。このセッションの変更は保存されない可能性があります: {detail}',
+  ],
+  exitUnsavedPreferences: [
+    'Settings could not be saved. Quit and discard the unsaved preferences?',
+    '设置保存失败。要放弃未保存的设置并退出吗？',
+    '設定儲存失敗。要放棄未儲存的設定並結束嗎？',
+    '設定の保存に失敗しました。未保存の設定を破棄して終了しますか？',
   ],
   settingsWriteFailed: [
     'Failed to save settings. Check settings.json in the app data directory; antivirus or sync software may be locking it.',

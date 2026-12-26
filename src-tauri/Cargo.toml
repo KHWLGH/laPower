@@ -12,6 +12,15 @@ repository = "https://github.com/KHWLGH/laPower"
 homepage = "https://github.com/KHWLGH/laPower"
 license = "GPL-3.0-only"
 
+[features]
+bench-window = []
+# Keep the original host available for paired measurements and file compatibility checks.
+webview = [
+    "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog",
+    "dep:tauri-plugin-store", "dep:tauri-plugin-decorum", "dep:tauri-plugin-opener",
+]
+custom-protocol = ["tauri?/custom-protocol"]
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
@@ -33,6 +42,11 @@ crate-type = ["rlib"]
 name = "stream"
 harness = false
 
+[[example]]
+name = "gpui-bench"
+path = "../bench/gpui.rs"
+test = false
+
 # Documentation-only renderer; shares the shipping report layout and portable rasteriser.
 [[example]]
 name = "showcase-reports"
@@ -40,21 +54,34 @@ path = "../tools/showcase/render-reports.rs"
 test = false
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", optional = true, features = [] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3"
 
 [dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit", "runtime_shaders"] }
+async-channel = "2.5"
+chrono.workspace = true
+dirs = "6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+rayon = "1.12"
+rfd = "0.16"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "time", "net"] }
 # tauri-build checks this declaration even when a platform config is merged.
 # Keep it in sync with app.macOSPrivateApi; the API only affects macOS.
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2", features = ["macos-private-api"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 hidapi.workspace = true
 witrn-hid.workspace = true
 km003c.workspace = true
-tauri-plugin-dialog = "2.4.2"
-tauri-plugin-store = "2.4.1"
-tauri-plugin-decorum = "1.1.1"
-tauri-plugin-opener = "=2.5.4"
+tauri-plugin-dialog = { version = "2.4.2", optional = true }
+tauri-plugin-store = { version = "2.4.1", optional = true }
+tauri-plugin-decorum = { version = "1.1.1", optional = true }
+tauri-plugin-opener = { version = "=2.5.4", optional = true }
 base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "system-proxy"] }
 semver = "1"

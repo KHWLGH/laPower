@@ -32,7 +32,7 @@ pub(crate) fn double_click_action(
 }
 
 #[cfg(target_os = "macos")]
-fn system_double_click_action() -> DoubleClickAction {
+pub(crate) fn system_double_click_action() -> DoubleClickAction {
     use objc2_foundation::{NSString, NSUserDefaults};
 
     // 标准用户默认值的搜索列表包含 NSGlobalDomain，系统设置就写在那里。
@@ -45,10 +45,11 @@ fn system_double_click_action() -> DoubleClickAction {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn system_double_click_action() -> DoubleClickAction {
+pub(crate) fn system_double_click_action() -> DoubleClickAction {
     double_click_action(None, false)
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) fn titlebar_double_click(window: tauri::WebviewWindow) -> Result<(), String> {
     let result = match system_double_click_action() {

@@ -7,6 +7,7 @@ use reqwest::{Client, StatusCode};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+#[cfg(feature = "webview")]
 use tauri_plugin_opener::OpenerExt;
 
 const REPOSITORY: &str = "https://github.com/KHWLGH/laPower";
@@ -30,10 +31,10 @@ pub(crate) enum UpdateStatus {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct UpdateCheck {
-    status: UpdateStatus,
+    pub status: UpdateStatus,
     current_version: String,
-    latest_version: Option<String>,
-    tag: Option<String>,
+    pub latest_version: Option<String>,
+    pub tag: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -123,7 +124,7 @@ async fn fetch_release(client: &Client, url: &str, current: &str) -> Result<Upda
     compare_release(current, release)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "webview", tauri::command)]
 pub(crate) async fn check_for_updates() -> Result<UpdateCheck, AppError> {
     let current = env!("CARGO_PKG_VERSION");
     let mut headers = reqwest::header::HeaderMap::new();
@@ -145,7 +146,7 @@ pub(crate) async fn check_for_updates() -> Result<UpdateCheck, AppError> {
     fetch_release(&client, LATEST_RELEASE, current).await
 }
 
-fn project_url(page: ProjectPage, tag: Option<&str>) -> Result<String, AppError> {
+pub(crate) fn project_url(page: ProjectPage, tag: Option<&str>) -> Result<String, AppError> {
     match page {
         ProjectPage::Repository => Ok(REPOSITORY.to_owned()),
         ProjectPage::Release => {
@@ -158,6 +159,7 @@ fn project_url(page: ProjectPage, tag: Option<&str>) -> Result<String, AppError>
     }
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) async fn open_project_page(
     app: tauri::AppHandle,
@@ -260,14 +262,18 @@ mod tests {
             );
             stream.write_all(reply.as_bytes()).unwrap();
         });
-        let result = tauri::async_runtime::block_on(async {
-            let client = Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(2))
-                .build()
-                .unwrap();
-            fetch_release(&client, &url, "0.2.4").await
-        });
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let client = Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(2))
+                    .build()
+                    .unwrap();
+                fetch_release(&client, &url, "0.2.4").await
+            });
         server.join().unwrap();
         result
     }
@@ -309,38 +315,42 @@ mod tests {
 
     #[test]
     fn distinguishes_timeout_and_connection_failure() {
-        tauri::async_runtime::block_on(async {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}/release", listener.local_addr().unwrap());
-            // Keep the listening socket open without responding. A short client
-            // timeout can expire before connect under load; joining a thread
-            // blocked in accept would then hang the test suite indefinitely.
-            let client = Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_millis(25))
-                .build()
-                .unwrap();
-            assert_eq!(
-                fetch_release(&client, &url, "0.2.4")
-                    .await
-                    .unwrap_err()
-                    .code,
-                "updateTimeout"
-            );
-            drop(listener);
-            // The listener has closed, so this is a connection error rather than a timeout.
-            let client = Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(3))
-                .build()
-                .unwrap();
-            assert_eq!(
-                fetch_release(&client, &url, "0.2.4")
-                    .await
-                    .unwrap_err()
-                    .code,
-                "updateNetworkError"
-            );
-        });
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let url = format!("http://{}/release", listener.local_addr().unwrap());
+                // Keep the listening socket open without responding. A short client
+                // timeout can expire before connect under load; joining a thread
+                // blocked in accept would then hang the test suite indefinitely.
+                let client = Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_millis(25))
+                    .build()
+                    .unwrap();
+                assert_eq!(
+                    fetch_release(&client, &url, "0.2.4")
+                        .await
+                        .unwrap_err()
+                        .code,
+                    "updateTimeout"
+                );
+                drop(listener);
+                // The listener has closed, so this is a connection error rather than a timeout.
+                let client = Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(3))
+                    .build()
+                    .unwrap();
+                assert_eq!(
+                    fetch_release(&client, &url, "0.2.4")
+                        .await
+                        .unwrap_err()
+                        .code,
+                    "updateNetworkError"
+                );
+            });
     }
 }

@@ -19,6 +19,7 @@ use std::fs;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(feature = "webview")]
 use tauri::{AppHandle, Manager};
 
 /// Display order in the written file; anything not listed sorts after these.
@@ -157,6 +158,7 @@ fn build_report() -> Report {
     }
 }
 
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub fn get_boot_timing(app: AppHandle) -> Report {
     write_if_debug(&app);
@@ -164,6 +166,7 @@ pub fn get_boot_timing(app: AppHandle) -> Report {
 }
 
 /// Sent by the page once its paint entries exist. May be sent again for later marks.
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub fn report_boot_timing(app: AppHandle, timing: WebTiming) -> Report {
     set_web(timing);
@@ -172,17 +175,50 @@ pub fn report_boot_timing(app: AppHandle, timing: WebTiming) -> Report {
     build_report()
 }
 
+#[cfg(any(test, feature = "webview"))]
 fn set_web(timing: WebTiming) {
     *WEB.get_or_init(|| Mutex::new(None))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(timing);
 }
 
+#[cfg(feature = "webview")]
 fn write_if_debug(app: &AppHandle) {
+    write_report(app.path().app_config_dir().ok());
+}
+
+/// The original appReady waits for device enumeration. Require both that
+/// milestone and GPUI's first frame callback, in either order.
+pub(crate) fn native_stage(stage: &'static str) {
     if !cfg!(debug_assertions) {
         return;
     }
-    let Ok(dir) = app.path().app_config_dir() else {
+    let mut stages = STAGES
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .unwrap();
+    if stages.contains_key(stage) {
+        return;
+    }
+    let now = elapsed_ms();
+    stages.insert(stage.into(), now);
+    if stages.contains_key("devicesScanned") && stages.contains_key("nativeFrameReady") {
+        stages.insert("appReady".into(), now);
+        drop(stages);
+        write_report(dirs::config_dir().map(|p| p.join("io.github.khwlgh.lapower")));
+    }
+}
+
+fn write_report(default_dir: Option<std::path::PathBuf>) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(dir) = std::env::var_os("LAPOWER_BOOT_REPORT_DIR")
+        .or_else(|| std::env::var_os("LAPOWER_PROFILE_DIR"))
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .or(default_dir)
+    else {
         return;
     };
     if fs::create_dir_all(&dir).is_err() {

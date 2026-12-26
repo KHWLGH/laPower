@@ -3,19 +3,26 @@
 // For original project contributions; see COPYRIGHT.
 mod acquire;
 mod app_error;
+#[cfg(feature = "webview")]
 #[cfg(target_os = "macos")]
 mod app_menu;
 mod app_nap;
 // Public so `boot_timing` callers can read the file it writes without duplicating the layout.
 pub mod boot_timing;
+#[cfg(feature = "webview")]
 mod custom_background;
+mod desktop;
+mod events;
+#[cfg(feature = "webview")]
 mod file_io;
 mod fonts;
 mod hid_source;
 mod km003c_session;
 mod locale;
 mod pd_capture;
+#[cfg(feature = "webview")]
 mod pd_commands;
+pub mod recording;
 // Public only so `cargo bench` can drive the emit path; the app itself never re-exports it.
 pub mod stream;
 mod stream_commands;
@@ -25,7 +32,7 @@ mod titlebar;
 mod updates;
 mod usb_port;
 mod video_export;
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "webview", target_os = "windows"))]
 mod windows_icon;
 
 use serde::Serialize;
@@ -33,8 +40,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+#[cfg(feature = "webview")]
 use tauri::{Emitter, Manager};
 
+#[cfg(feature = "bench-window")]
+pub use desktop::bench_window;
+pub use desktop::run;
 use pd_capture::PdLog;
 
 /// 已知的维简设备型号
@@ -163,6 +174,7 @@ pub(crate) struct AppState {
     /// 当前 POWER-Z 会话的协议控制句柄；与设备槽分开加锁，排空流时不阻塞取消。
     pub(crate) km003c: Mutex<Option<km003c_session::Km003cControl>>,
     /// CSV 导入 / 导出 / 临时恢复文件的文件句柄。
+    #[cfg(feature = "webview")]
     pub(crate) files: Mutex<file_io::FileRegistry>,
     /// 报告视频的单槽编码任务；编码线程自己持有 `Arc`，不借用 `State`。
     pub(crate) video_exports: std::sync::Arc<video_export::VideoExports>,
@@ -182,6 +194,7 @@ impl Default for AppState {
             // 默认跟随记录且未开始记录：与前端 ingest 门控一致，不入库。
             pd_capture_enabled: Arc::new(AtomicBool::new(false)),
             km003c: Mutex::new(None),
+            #[cfg(feature = "webview")]
             files: Mutex::new(file_io::FileRegistry::default()),
             video_exports: std::sync::Arc::new(video_export::VideoExports::default()),
             shutting_down: AtomicBool::new(false),
@@ -190,6 +203,7 @@ impl Default for AppState {
 }
 
 /// 返回原生运行平台，不依赖 WebView 的 UA 或窗口样式。
+#[cfg(feature = "webview")]
 #[tauri::command]
 fn get_runtime_platform() -> &'static str {
     std::env::consts::OS
@@ -197,13 +211,14 @@ fn get_runtime_platform() -> &'static str {
 
 /// Return the locale selected by the host environment. The frontend applies
 /// the language mapping and browser fallback so this command stays read-only.
+#[cfg(feature = "webview")]
 #[tauri::command]
 fn get_system_locale() -> String {
     locale::system_locale()
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+#[cfg(feature = "webview")]
+pub fn run_webview() {
     boot_timing::mark("run_enter");
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

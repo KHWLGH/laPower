@@ -15,6 +15,10 @@ const PROJECT_DOCUMENTS = [
 const MATERIAL_NAME = /^(?:licen[cs]e|copying|copyright|notice|unlicense)(?:[._-]|$)/i;
 const EXCLUDED_DIRECTORIES = /^(?:tests?|examples?|benches|fuzz|docs?|\.git)$/i;
 const SIGNATURES = {
+  'BSL-1.0':
+    /Boost Software License - Version 1\.0[\s\S]*?Permission is hereby granted[\s\S]*?prepare derivative works[\s\S]*?copyright notices[\s\S]*?machine-executable object code[\s\S]*?AS IS[\s\S]*?IN NO EVENT[\s\S]*?DEALINGS IN THE SOFTWARE/i,
+  'GPL-2.0-only':
+    /GNU GENERAL PUBLIC LICENSE[\s\S]*?Version 2, June 1991[\s\S]*?0\. This License applies[\s\S]*?3\. You may copy and distribute[\s\S]*?9\. The Free Software Foundation[\s\S]*?11\. BECAUSE THE PROGRAM[\s\S]*?12\. IN NO EVENT[\s\S]*?END OF TERMS AND CONDITIONS/i,
   MIT: /permission is hereby granted[\s\S]*?free of charge[\s\S]*?(?:copyright notice[\s\S]*?permission notice|copyright and permission notices)[\s\S]*?THE SOFTWARE IS PROVIDED[\s\S]*?AS IS[\s\S]*?WARRANT[\s\S]*?IN NO EVENT[\s\S]*?LIAB[\s\S]*?(?:SOFTWARE|PROGRAM)/i,
   'MIT-0':
     /permission is hereby granted[\s\S]*?free of charge[\s\S]*?THE SOFTWARE IS PROVIDED[\s\S]*?AS IS[\s\S]*?WARRANT[\s\S]*?IN NO EVENT[\s\S]*?LIAB[\s\S]*?SOFTWARE/i,

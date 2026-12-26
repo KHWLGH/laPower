@@ -17,3 +17,11 @@ mod tests;
 pub use binary_pdo::wire_pdos;
 pub use cache::PdoCache;
 pub use session::TriggerSession;
+
+/// Validate an advanced PD data entry without opening a port. Returns the
+/// canonical bytes as hex and whether the header selects an extended message.
+pub fn prepare_pd_data(input: &str) -> anyhow::Result<(String, bool)> {
+    let hex = session::clean_hex(input)?;
+    let extended = session::validate_pd_data(&hex)?;
+    Ok((hex, extended))
+}

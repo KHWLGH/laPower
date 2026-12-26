@@ -22,10 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install native Tauri and HID dependencies
+      - name: Install GPUI, WebView and HID dependencies
         run: >-
           sudo apt-get update && sudo apt-get install -y
           libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan1
           libxdo-dev libssl-dev libudev-dev patchelf
 
       - uses: actions/setup-node@v4
@@ -36,9 +37,7 @@ jobs:
       - name: Install JavaScript tooling
         run: npm ci
 
-      # frontendDist points at out/, which tauri-codegen embeds at macro-expansion time. Without
-      # it `generate_context!` fails inside every cargo invocation, including the Rust steps below
-      # -- so this is a cargo prerequisite, not a frontend step.
+      # build.rs verifies out/ before generating the shared language catalog and icons.
       - name: Build the frontend distribution
         run: npm run build
 
@@ -105,8 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # cargo cannot even expand here without out/: tauri-codegen embeds frontendDist at compile
-      # time, so the Rust-only jobs still need the Node build step.
+      # The desktop build uses Node to load the source catalog at compile time.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -115,12 +113,24 @@ jobs:
       - name: Build the frontend distribution
         run: npm ci && npm run build
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ runner.os == 'Windows' && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
+
+      - uses: mlugg/setup-zig@v2
+        if: runner.os == 'Windows'
+        with:
+          version: 0.17.1
+
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Windows'
+        with:
+          tool: cargo-zigbuild@0.25.1
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Test Rust workspace
-        run: cargo test --workspace
+        run: npm run cargo -- test --workspace --locked
 
   crate-features:
     name: Crate feature combinations
@@ -170,7 +180,7 @@ jobs:
         include:
           - package: windows-x64
             os: windows-2022
-            target: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-gnu
             bundles: msi,nsis
           - package: linux-x64
             os: ubuntu-22.04
@@ -191,7 +201,7 @@ jobs:
     timeout-minutes: 90
     env:
       CI: 'true'
-      # tauri-action defaults this to true, which re-enables Finder AppleScript on CI.
+      # Avoid Finder AppleScript in headless DMG builds.
       TAURI_BUNDLER_DMG_IGNORE_CI: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -209,12 +219,24 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y
           build-essential curl file pkg-config libssl-dev libudev-dev
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan1
           libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
           librsvg2-dev libxdo-dev patchelf libfuse2 xdg-utils
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ runner.os == 'Windows' && 'stable-x86_64-pc-windows-gnu' || 'stable' }}
           targets: ${{ matrix.target }}
+
+      - uses: mlugg/setup-zig@v2
+        if: runner.os == 'Windows'
+        with:
+          version: 0.17.1
+
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Windows'
+        with:
+          tool: cargo-zigbuild@0.25.1
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -230,14 +252,8 @@ jobs:
           PACKAGE_ID: ${{ matrix.package }}
         run: node scripts/release.mjs clean
 
-      # Tauri runs beforeBuildCommand itself, producing the minified frontend.
       - name: Build installers
-        uses: tauri-apps/tauri-action@v1
-        with:
-          tauriScript: npx --no-install tauri
-          args: --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
-          uploadUpdaterJson: false
-          uploadUpdaterSignatures: false
+        run: npm run build:app -- --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
       - name: Verify macOS architecture, signature, deployment target and DMG
         if: runner.os == 'macOS'

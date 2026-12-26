@@ -4,7 +4,7 @@
 
 # User guide
 
-This guide covers laPower **0.3.1**. Screenshots come from a simulated Windows setup; enabled temperature, signal channels, and sample rates do not reflect first-run defaults. Dark mode uses identical controls.
+This guide covers the GPUI development build of laPower. The earlier simulated Windows screenshots illustrate the workspace layout. The native build uses new colors, fonts, charts and controls. The examples use custom temperature, signal line and sampling settings.
 
 - [Getting started](#getting-started)
 - [Interface overview](#interface-overview)
@@ -47,7 +47,7 @@ Device entries append the USB topology port when available (e.g., `WITRN K2 (USB
 
 ### Status bar
 
-Centered along the bottom are the recording toggle button, duration, sample rate, recorded point count, and remaining capacity/estimated time. Once a meter is connected, clicking the left icon button (showing play while paused and pause while recording) toggles Monitor recording. Duration and point count reflect recorded data rather than connection uptime.
+The status bar shows recording state on the left. With a meter connected, click the icon to start, pause or resume. Duration and sample count on the right refer to the current recording. Wider windows also show sample rate, remaining capacity and estimated time left.
 
 ## Monitor workspace
 
@@ -70,7 +70,7 @@ Centered along the bottom are the recording toggle button, duration, sample rate
 | `Auto pause` and arrow | Main button enables/disables auto pause; arrow configures trigger rule, threshold, and hold duration |
 | `Temperature service` and arrow | Main button connects/disconnects the temperature source; arrow selects Device/External TCP, IP, and port |
 
-Split-button main actions and arrows work independently; opening a flyout does not start recording or connect sources. Click outside or press Escape to close a flyout (Escape returns focus to the button).
+Use the main button to run an action and the adjacent arrow to open its options. Click `Apply` after changing display, auto pause or temperature settings. Press `Esc` to close a dialog.
 
 ### Sample rate
 
@@ -112,7 +112,7 @@ Enable `Mark immediately` under `Settings → Charts & recording` to skip the pr
 
 ### Auto pause
 
-1. Open the `Auto pause` arrow, choose `Voltage <`, `Current <`, or `Power <`, enter `Threshold` and `Hold duration` (seconds), and close the flyout.
+1. Open the arrow beside `Auto pause`, choose `Voltage <`, `Current <` or `Power <`, enter a threshold and duration in seconds, then click `Apply`.
 2. Click the main `Auto pause` button (highlighted when active), then start or continue recording.
 
 Recording pauses when readings stay at or below the threshold (equality is included) for the hold duration; a `0` duration triggers on the first matching sample. Defaults are disabled, `None`, and `0`; changing fields alone does not enable it.
@@ -122,7 +122,7 @@ Recording pauses when readings stay at or below the threshold (equality is inclu
 Temperature acquisition, curve visibility, and the CSV temperature column are independent controls:
 
 1. Open the `Temperature service` arrow and pick `Source`: `Device` reads the meter sensor (connect the meter first, no external tool needed); `External` connects to a TCP server (default `127.0.0.1:1573`).
-2. Close the flyout and click the main `Temperature service` button to connect; valid readings populate the card and record with Monitor.
+2. Click `Apply`, then click the main `Temperature service` button to connect. Valid readings appear on the temperature card and are saved with the monitoring data.
 3. Toggle temperature visibility in `Display` and `Include temperature` in CSV options separately as needed.
 
 Source, IP, and port lock while connected (disconnect first); restart requires manual reconnection. `Device` temperature resets when the meter disconnects, whereas `External` TCP runs independently; historical readings remain after disconnection with missing values left blank. See [External temperature service](DEVELOPMENT.md#external-temperature-service) for the protocol and Python examples.
@@ -152,7 +152,7 @@ Click **Export report** in the Monitor command bar to save the entire frozen rec
 - **PNG image report**: static layout displaying full curves, duration, point count, time-weighted average voltage/power, peak current, maximum temperature, and capacity/energy (missing values explicit). **16:9** retains up to the first 8 markers (warning if more exist); **Long image** retains all markers and expands height (reporting an explicit error if dimensions exceed safe limits rather than silently dropping markers).
 - **Video report**: supports MP4/MOV, H.264/H.265, 24/30/60 fps, and 1–60 s duration, fast-forwarding the whole recording while updating the five reading cards along the timeline (card upper-right summaries cover the full recording; up to 8 markers).
 
-Clicking **Generate image** or **Generate video** freezes data and runs in a single background slot (closing the dialog keeps encoding alive and reopening reattaches progress); only successful completion writes the final file, while cancellation or failure removes staging files.
+Opening the report panel takes a snapshot of the whole recording. Click **Generate image** or **Generate video** and choose a destination. One job runs at a time in the background. Close and reopen the panel to check progress. The exporter commits the destination on success and removes temporary files on cancellation or failure.
 
 #### Video quality and encoding mode
 
@@ -179,9 +179,11 @@ Bitrates scale linearly with pixel count and frame rate (4 Mbps H.264 / 3 Mbps H
 | Mode | Recording button and capture | Clearing |
 | --- | --- | --- |
 | Follow recording on | `Start recording` / `Pause recording` controls both Monitor and PD; PD ignores new frames while Monitor is paused (shows `Start recording` when paused even if Monitor has data) | Clearing either clears both Monitor and PD |
-| Follow recording off | `Pause recording` / `Continue recording` only pauses/resumes list display while connected buffering continues without affecting Monitor | Each view clears independently |
+| Follow recording off | `Pause` / `Resume` controls list refresh. Incoming frames continue to buffer independently of Monitor. | Clear each workspace separately |
 
 To pause list updates while buffering in the background, disable `Follow recording` before pausing the list. Switching workspaces does not pause capture.
+
+Live capture shows a memory warning at 500,000 messages and stops accepting new frames at 1,000,000 raw frames. Export the log before clearing it. In follow mode, clearing also removes the monitoring data.
 
 ### List and details
 
@@ -189,10 +191,10 @@ To pause list updates while buffering in the background, disable `Follow recordi
 | --- | --- |
 | `Import` / `Export` | Load/save PD capture JSON (exports full capture regardless of filters; confirms before replacing) |
 | `Clear` | Clear after confirmation (follows link behavior above) |
-| Message-type filter | Filter visible rows by message type name |
+| Message-type filter | Search the type, short name, direction or summary |
 | `Hide GoodCRC` | Hide link-layer acknowledgements (on by default) |
 | `Auto scroll` | Scroll to new messages automatically (on by default) |
-| Layout icon | Persist stacked/side-by-side layout (side-by-side requires ≥ 1400 px width); drag divider to resize |
+| Layout icon | Save a stacked or side-by-side layout. Side-by-side needs 1,400 logical pixels after OS and UI scaling. Drag the divider to resize the panes. |
 
 Columns show `#`, `Elapsed` (or `System time` when "Display system time" is enabled), `SOP`, `Msg`, `ID`, `Direction`, `Obj`, `Rev`, `V/I` (nearby meter sample), and `Summary`. Select any row to inspect raw bytes, header fields, and decoded PDO/RDO trees. To capture a new charger handshake, start recording before reconnecting the tested link.
 
@@ -241,7 +243,7 @@ Always visible in the title bar, this tab enables controls only when a supported
 
 [View dark mode](../screenshots/en/dark-settings.png)
 
-Open via the title-bar gear (`⌘,` or Settings… on macOS). Wide windows pin navigation to the left; windows under 980 px place it horizontally on top. Changes save immediately without a Save button.
+Click the title-bar gear to open Settings. On macOS you can also press `⌘,` or choose `Settings…`. Navigation sits on the left at 980 logical pixels or wider and moves to the top in narrower windows. Preferences save automatically.
 
 ### Appearance & language
 
@@ -253,7 +255,7 @@ Open via the title-bar gear (`⌘,` or Settings… on macOS). Wide windows pin n
 | `Custom background` | Select a local PNG, JPG, or WebP image (≤ 25 MB) to persist as backdrop, or `Clear` to reset (no bundled wallpaper) |
 | `Background image opacity` | 0–100%, default 100% (0% hidden, 100% full) |
 | `Background image blur` | 0–40 px, default 14 px (0 px sharp) |
-| `UI scale` | 50–200%, default 100%, applied on release; lower if controls feel crowded |
+| `UI scale` | 50–200%, default 100%. Use − / + for steps of five percentage points or click the value to enter and apply a percentage. |
 
 Open either font menu and type part of a localized name or font family to filter the list. Use the arrow keys to move through the results, `Enter` to select, or `Esc` to close.
 
@@ -291,7 +293,7 @@ macOS maps `Ctrl` to `Command`. Click any binding to rebind (Escape cancels), un
 
 ### About
 
-Shows application info, `Copyright (C) 2026 KHWLGH` (own contributions), LGPL-3.0-or-later protocol crate notices (`usbpd-parser` and `witrn-hid` retain `Copyright (c) 2025 JohnScotttt`), `Open-source licenses` (offline viewer with text copying and position memory), `GitHub`, and `Check for updates` (requests stable GitHub releases only on click; never downloads or installs automatically). The third-party card lists major dependencies and expands `All runtime components` offline with per-component license links. Full source scope lives in [`COPYRIGHT`](../../COPYRIGHT), [`LICENSE`](../../LICENSE), and [`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0).
+Shows application info, `Copyright (C) 2026 KHWLGH` (own contributions), LGPL-3.0-or-later protocol crate notices (`usbpd-parser` and `witrn-hid` retain `Copyright (c) 2025 JohnScotttt`), `Open-source licenses` (offline viewer with text copying and position memory), `GitHub`, and `Check for updates` (requests stable GitHub releases only on click; never downloads or installs automatically). Select the project or a runtime component in `Open-source licenses` to read its terms. Full source scope lives in [`COPYRIGHT`](../../COPYRIGHT), [`LICENSE`](../../LICENSE), and [`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0).
 
 ## File formats
 
@@ -340,6 +342,6 @@ Verify device connection and `Follow recording` (linked capture requires active 
 
 ### Long recordings on macOS
 
-Active recording prevents idle system sleep while allowing display sleep; connecting alone or pausing does not. macOS 14+ disables WebView background throttling; keep the window visible on macOS 12–13. Closing the lid or manual sleep can still interrupt USB acquisition.
+The app opts out of App Nap during acquisition. Recording also prevents idle system sleep while allowing display sleep. Hiding the GPUI window reduces refresh frequency while acquisition and storage continue in the background. Closing the lid or manually sleeping the system still interrupts USB acquisition.
 
 > Formerly WITRN-RS; laPower uses separate settings directories, and existing CSV and compatible PD captures remain directly importable.

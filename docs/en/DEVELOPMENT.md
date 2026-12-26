@@ -24,13 +24,13 @@
 
 | Component | Requirement | Notes |
 | --- | --- | --- |
-| Rust | 1.85+ | Workspace `rust-version` |
+| Rust | stable | The desktop builds against GPUI 0.3.0 and the locked dependencies. The protocol crates declare their own minimum. |
 | Tauri CLI | 2.12.1 | npm-locked `@tauri-apps/cli`, invoked via `npx --no-install tauri` |
-| Windows | 10 / 11 | Primary development and verification platform |
+| Windows | 10 / 11 | Rust GNU x64 + Zig 0.17.1 + cargo-zigbuild 0.25.1, Direct3D 11 |
 | macOS | 12+ | Minimum deployment target; CI runs on macOS 26 (older systems require hardware verification) |
 | Node.js | 24 | CI, lint/typecheck/test, and frontend output |
 
-The project uses npm with a committed `package-lock.json` (`npm ci` in CI). The frontend is plain ES Modules, and `frontendDist` points to generated `out/`. Although Node does not compile Rust, `npm run build` must run before `cargo build`, `cargo test`, `cargo check`, and `cargo clippy`; rebuild `out/` after changing `src/` before relinking the Rust binary.
+The default GPUI window starts in `src-tauri/src/desktop/mod.rs`. The previous ES modules in `src/` share dictionaries, preferences, and offline assets with GPUI. Keep `package-lock.json` and `Cargo.lock` in version control. Run `npm ci` and `npm run build` before calling Cargo directly for builds, tests, checks, or Clippy. The Rust build script verifies `out/`, invokes Node to generate the native catalog from source, and embeds icons. Regenerate `out/` and relink after changing `src/`.
 
 ## Build and run
 
@@ -43,18 +43,19 @@ npm run dev
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Generate the development frontend automatically and launch the native app |
-| `npm run dev:web` | Launch the simulated-device browser preview (pass `-- --port 4174` to override port) |
-| `npm run build` | Generate `out/` for Cargo embedding without bundling |
-| `npm run build:app` | Generate the minified release frontend and build local installers |
+| `npm run dev` | Build shared resources and start GPUI |
+| `npm run dev:webview` | Enable the `webview` feature and start the previous Tauri window with `--webview` |
+| `npm run dev:web` | Preview the earlier interface with simulated devices in a browser (optional `-- --port 4174`) |
+| `npm run build` | Generate development assets under `out/` |
+| `npm run build:app` | Build the native release binary and local installers |
 
-`beforeDevCommand` and `beforeBuildCommand` run the appropriate frontend build automatically, so manual `npm run build` / `npm run build:dist` is unnecessary beforehand; direct Cargo commands still require `out/`. Development mode embeds assets without frontend hot reload—restart `dev` or relink after editing `src/`. Local release bundles go to `target/release/bundle/`, while CI places them under `target/<target>/release/bundle/`.
+`scripts/native.mjs` invokes the locked Tauri CLI for development. Packaging builds the minified assets, compiles GPUI with `cargo build --locked`, then passes the binary to `tauri bundle`. Use `npm run build:app -- --no-bundle` for the executable alone. Local installers appear in `target/release/bundle/` or `target/<target>/release/bundle/` with an explicit target. Set `LAPOWER_PROFILE_DIR` to isolate native test settings and backgrounds in `data/` and recovery files in `cache/`.
 
-### Antivirus blocking Windows build scripts
+### Windows x64 builds with Zig
 
-If Cargo fails before running libc's `build-script-build` with `os error 5` / `os error 32` and your antivirus flags that path, the affected executable runs only at compile time, not in the shipped application. On Windows/MSVC with Kaspersky, `libc 0.2.189`'s build script triggered a block at `opt-level = 2` and succeeded at `0`.
+Install the GNU Rust host toolchain (`rustup toolchain install stable-x86_64-pc-windows-gnu`). Put Zig 0.17.1 and cargo-zigbuild 0.25.1 on PATH. The `npm run dev`, `npm run check:all` and `npm run build:app` scripts set up the toolchain for their child processes. For individual Cargo commands, run `npm run build` first, then pass the usual arguments through the wrapper, e.g. `npm run cargo -- test --workspace --locked`.
 
-The root `Cargo.toml` sets `[profile.dev.package.libc] opt-level = 0` (covering both dev and test while leaving release and other dependencies unchanged; `profile.dev.build-override` cannot override `package."*"`). Rerun the build command directly without wiping `target/`. If still blocked, capture the detection name, path, and file hash for investigation.
+`scripts/native.mjs` compiles the local adapters with `zig cc`. cargo-zigbuild forwards C/C++ compilation and Rust linking to Zig. `zig rc` compiles the icon, version information and GPUI manifest. GPUI's build script supplies the shader entry points and flags to the system D3DCompiler_47 compiler and embeds the results in the application. Tools and Zig caches default to Cargo's `target/` directory and are covered by `npm run clean:build`.
 
 ### Cleanup levels
 
@@ -79,7 +80,7 @@ The cleaner validates every path and Git tracking status before deleting, refusi
 
 About uses the bundled `src/third-party-components.json` catalog and loads full texts on demand from `src/legal-notices.json`. After changing Cargo runtime dependencies, bundled assets, or license inputs, run `npm run components:generate`, commit both generated files and any needed materials, then verify with `npm run components:check` (never edit generated catalogs by hand).
 
-The generator runs offline `--locked` Cargo metadata/tree queries across all four desktop targets and merges normal dependencies conservatively (excluding workspace, dev/build-only, and proc-macro crates; run `cargo fetch --locked` beforehand if the local Cargo cache is empty). Full texts come from [`COPYRIGHT`](../../COPYRIGHT), [`LICENSE`](../../LICENSE), [`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0), the local Cargo cache, and stored supplements in `licenses/materials.json` (pinned by version, revision, upstream path, and SHA-256; only explicitly reviewed versioned exceptions bypass missing upstream texts). Normal frontend builds validate and copy generated files without Cargo or network access.
+The audit covers both native and optional WebView runtime dependencies. The generator runs offline `--locked` Cargo metadata/tree queries across all four desktop targets and merges normal dependencies conservatively (excluding workspace, dev/build-only, and proc-macro crates; run `cargo fetch --locked` beforehand if the local Cargo cache is empty). Full texts come from [`COPYRIGHT`](../../COPYRIGHT), [`LICENSE`](../../LICENSE), [`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0), the local Cargo cache, and stored supplements in `licenses/materials.json` (pinned by version, revision, upstream path, and SHA-256; only explicitly reviewed versioned exceptions bypass missing upstream texts). Normal frontend builds validate and copy generated files without Cargo or network access.
 
 Release tag source archives exclude local dependency caches and SDKs; obtain locked sources via `cargo fetch --locked` and `npm ci` when building from an archive. Project copyright lines remain fixed to `Copyright (C) 2026 KHWLGH` for own contributions without inferring assignment from Git authorship; see [`COPYRIGHT`](../../COPYRIGHT) for exact scope.
 
@@ -131,12 +132,12 @@ Trigger **Actions → CI → Run workflow** on any branch or tag to run checks a
 
 | Platform | Runner | Rust target | Installers |
 | --- | --- | --- | --- |
-| Windows x64 | `windows-2022` | `x86_64-pc-windows-msvc` | MSI, NSIS EXE (`_setup`), Portable ZIP |
+| Windows x64 | `windows-2022` | `x86_64-pc-windows-gnu` | MSI, NSIS EXE (`_setup`), Portable ZIP |
 | Linux x64 | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | DEB, RPM, AppImage |
 | macOS Intel | `macos-26-intel` | `x86_64-apple-darwin` | DMG |
 | macOS Apple Silicon | `macos-26` | `aarch64-apple-darwin` | DMG |
 
-When all four targets pass, `release-packages` collects all eight packages and `SHA256SUMS` (`sha256sum -c SHA256SUMS`). The Windows portable archive (`laPower_<version>_windows-x64_portable.zip`) runs `laPower.exe` directly when WebView2 Runtime is installed and uses standard user data directories. macOS uses `--bundles app,dmg` so `.app` stays available for signature/metadata validation (only DMG is published). Verify Windows, both Mac architectures (including macOS 12), and Linux with udev rules on real hardware before enabling tag releases.
+When all four targets pass, `release-packages` collects all eight packages and `SHA256SUMS` (`sha256sum -c SHA256SUMS`). The Windows portable archive (`laPower_<version>_windows-x64_portable.zip`) runs `laPower.exe` directly when Direct3D 11 is installed and uses standard user data directories. macOS uses `--bundles app,dmg` so `.app` stays available for signature/metadata validation (only DMG is published). Verify Windows, both Mac architectures (including macOS 12), and Linux with udev rules on real hardware before enabling tag releases.
 
 ### Automatic release on a version tag
 
@@ -147,7 +148,7 @@ git tag v0.3.0
 git push origin v0.3.0
 ```
 
-CI uses Node.js 24, Rust stable, Tauri CLI 2.12.1, and `tauri-apps/tauri-action@v1` (staying on Ubuntu 22.04 for broader glibc compatibility). Once checks and all four builds succeed, the `release` job uses `GITHUB_TOKEN` (`contents: write`) to create a draft Release, upload the eight packages and `SHA256SUMS`, verify counts/sizes/SHA-256 checksums, and publish automatically. Runs on the same ref serialize without cancelling active uploads; failed uploads retain the draft for rerun replacement, while already-public Releases are never overwritten. Windows installers are unsigned, macOS uses ad-hoc signing, and Linux packages do not configure udev permissions.
+CI uses Node.js 24, Rust stable, Tauri CLI 2.12.1, and `npm run build:app` (staying on Ubuntu 22.04 for broader glibc compatibility). Once checks and all four builds succeed, the `release` job uses `GITHUB_TOKEN` (`contents: write`) to create a draft Release, upload the eight packages and `SHA256SUMS`, verify counts/sizes/SHA-256 checksums, and publish automatically. Runs on the same ref serialize without cancelling active uploads; failed uploads retain the draft for rerun replacement, while already-public Releases are never overwritten. Windows installers are unsigned, macOS uses ad-hoc signing, and Linux packages do not configure udev permissions.
 
 ## Quality checks
 
@@ -197,7 +198,7 @@ done
 
 In **Settings → Appearance & language → Language**, select Follow system, 简体中文, 繁體中文, English, or 日本語. Changes apply immediately and persist while preserving connections, recordings, chart windows, filters, and selected messages (resetting settings restores automatic selection).
 
-Linux reads the first non-empty variable in `LC_ALL → LC_MESSAGES → LANG`; Windows/macOS query the native system locale, falling back to WebView preferred language and then English. Script tags `Hans` / `Hant` take precedence over region codes; otherwise `CN`/`SG` and bare `zh` map to Simplified Chinese, `TW`/`HK`/`MO` to Traditional Chinese, `ja` to Japanese, and everything else (including `C`/`POSIX`) to English (normalizing case, underscores, encodings, and modifiers; manual choice overrides auto-detection).
+Linux reads the first non-empty variable in `LC_ALL → LC_MESSAGES → LANG`; Windows/macOS query the native system locale, with English as the GPUI fallback. Script tags `Hans` / `Hant` take precedence over region codes; otherwise `CN`/`SG` and bare `zh` map to Simplified Chinese, `TW`/`HK`/`MO` to Traditional Chinese, `ja` to Japanese, and everything else (including `C`/`POSIX`) to English (normalizing case, underscores, encodings, and modifiers; manual choice overrides auto-detection).
 
 ```bash
 LANG=en_US.UTF-8 ./laPower.AppImage
@@ -244,6 +245,8 @@ console.log(await app.diagnostics());
 
 ## Development showcase
 
+The browser and capture tools here exercise the previous WebView layout. Use `npm run dev` for native UI checks.
+
 `tools/showcase/` is a standalone browser development tool providing simulated WITRN K2 and POWER-Z KM003C devices, deterministic curves, PD traffic, and protocol-control outcomes (reusing app icons/styles and full title-bar layout; never touches hardware or enters `src/`, `out/`, or shipped installers).
 
 ```bash
@@ -254,7 +257,7 @@ npm run showcase:capture
 ```
 
 - **Interactive preview**: listens on `http://127.0.0.1:4173` (override port with `-- --port 4174`; standalone app views support `/app/?theme=dark` or `/app/?theme=system`), with outer toolbar controls to populate 120 s showcase data, freeze/resume simulation, step 10 s, and reset.
-- **Screenshot capture**: Chromium at 1280×800 CSS × 2× DPI outputs 2560×1600 UI screenshots (full title bar) plus 1920×1080 / 1920×1340 report renders (monitoring reports run `cargo run --locked -p lapower --example showcase-reports`; pass `--page record,pd,trigger,detection,settings` to skip Rust). Filter via `--language`, `--theme`, `--page`, `--output` (`npm run showcase:capture -- --help`).
+- **Screenshot capture**: Chromium at 1280×800 CSS × 2× DPI outputs 2560×1600 UI screenshots (full title bar) plus 1920×1080 / 1920×1340 report renders (monitoring reports run `npm run cargo -- run --locked -p lapower --example showcase-reports`; pass `--page record,pd,trigger,detection,settings` to skip Rust). Filter via `--language`, `--theme`, `--page`, `--output` (`npm run showcase:capture -- --help`).
 - **Fixtures and debug automation**: edit `tools/showcase/scenario.js` to adjust simulated curves or PDOs; run `node tools/showcase/generate-pd.mjs` in a Rust environment to rebuild `pd-fixtures.json` after changing raw PD frames. Debug builds allow `video_export_pick` to read `LAPOWER_VIDEO_TARGET` for local automation without opening the OS save dialog (release builds require native dialogs).
 - **Appearance and font verification**: run `node tools/showcase/verify-appearance.mjs` to verify Traditional Chinese light/dark themes and 100%/125%/150% DPI DOM/Canvas fonts under `output/appearance-verification/`.
 
@@ -264,6 +267,9 @@ npm run showcase:capture
 
 | Command | Purpose |
 | --- | --- |
+| `npm run bench:gpui` | Compare JS with release Rust on identical fixtures, checking values, projections, and gaps |
+| `npm run bench:gpui:window -- --rapid` | Measure native zoom, timeline dragging, and rapid scrolling. Add `--append` for live ingestion and follow checks |
+| `node bench/startup.mjs --webview-b --runs 20` | Alternate both frontends in one debug build from `npm run cargo -- build --locked -p lapower --features webview` |
 | `node bench/core.mjs` | Column storage, bucketing, range statistics, and energy integration |
 | `node bench/core.mjs --compare` | Multi-round comparison against `bench/baselines/` |
 | `node bench/core.mjs --verify-baseline` | Single-pass correctness and baseline schema check (non-timed, CI-safe) |
@@ -274,7 +280,7 @@ npm run showcase:capture
 | `node bench/extrema.mjs` | Per-sample scan versus extrema-index comparison |
 | `node bench/startup.mjs` | Native cold-start phase probing (manual as needed) |
 | `node bench/packaging.mjs` | Verify `out/` shipping file set and resource references |
-| `cargo bench -p lapower` | Rust protocol decoding, encoding, and selection benchmarks |
+| `npm run cargo -- bench -p lapower` | Rust protocol decoding, encoding, and selection benchmarks |
 
 ## CI gates
 
@@ -298,11 +304,12 @@ Debian/Ubuntu build dependencies and commands (Linux is not continuously verifie
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential curl file pkg-config libssl-dev libudev-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan1 \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
   librsvg2-dev libxdo-dev patchelf
 npm ci
 npm run build
-npx --no-install tauri build
+npm run build:app
 ```
 
 ### udev rules (required)
@@ -320,12 +327,12 @@ Run `sudo udevadm control --reload-rules`, replug the meter, then launch the app
 
 ## Building on macOS
 
-Requires Xcode Command Line Tools, stable Rust, and the npm-locked Tauri CLI:
+Requires Xcode + Command Line Tools, stable Rust, and the npm-locked Tauri CLI:
 
 ```bash
 npm ci
 npm run build
-npx --no-install tauri build
+npm run build:app
 ```
 
 Keep the macOS private API Cargo feature aligned with `tauri.macos.conf.json`. Builds use `signingIdentity: "-"` (ad-hoc) and `minimumSystemVersion: "12.0"` (CI exports `MACOSX_DEPLOYMENT_TARGET=12.0` and `TAURI_BUNDLER_DMG_IGNORE_CI=false`). See [README installation](../../README.md#-download-and-installation) for Gatekeeper instructions; GUI and meter connections still require real-machine verification on Intel and Apple Silicon Macs (including macOS 12).

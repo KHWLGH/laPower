@@ -68,6 +68,7 @@ pub struct PdLoadEntry {
 }
 
 /// 每次 `pd_log_import_page` 返回的最大条目数，保持前端分批摄入不阻塞主线程。
+#[cfg(any(test, feature = "webview"))]
 pub const PD_IMPORT_PAGE_SIZE: usize = 2048;
 
 /// 流式导入后分页回传给前端的一条事件（兼容 v2 紧凑事件、分隔行和 v1/混合遗留 meta）。
@@ -82,6 +83,7 @@ pub struct PdImportEvent {
 /// 流式导入完成的元数据摘要。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg(any(test, feature = "webview"))]
 pub struct PdImportSummary {
     pub generation: u64,
     pub total: usize,
@@ -90,6 +92,7 @@ pub struct PdImportSummary {
 /// 流式导入后的一页事件。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg(any(test, feature = "webview"))]
 pub struct PdImportPage {
     pub generation: u64,
     pub offset: usize,
@@ -130,6 +133,7 @@ pub struct PdLog {
     messages: Vec<PdMessage>,
     generation: u64,
     /// 最近一次流式导入的分页缓冲；前端读完最后一页或清空/再次导入后立即释放。
+    #[cfg(any(test, feature = "webview"))]
     staged_import: Vec<PdImportEvent>,
 }
 
@@ -148,12 +152,28 @@ pub fn now_ms() -> u64 {
 }
 
 impl PdLog {
+    pub(crate) fn last_seq(&self, generation: u64) -> Option<u64> {
+        if generation != self.generation {
+            return None;
+        }
+        self.messages.len().checked_sub(1).map(|n| n as u64)
+    }
+
+    pub(crate) fn take_cleared(&mut self) -> (u64, Self) {
+        let generation = self.generation.wrapping_add(1);
+        let previous = std::mem::replace(
+            self,
+            Self {
+                generation,
+                ..Self::default()
+            },
+        );
+        (generation, previous)
+    }
+
+    #[cfg(any(test, feature = "webview"))]
     pub fn clear(&mut self) -> u64 {
-        self.messages.clear();
-        self.staged_import.clear();
-        self.staged_import.shrink_to_fit();
-        self.generation = self.generation.wrapping_add(1);
-        self.generation
+        self.take_cleared().0
     }
 
     /// 追加一条已解析报文，返回发给前端的紧凑事件。满员时返回 `None`。
@@ -227,27 +247,34 @@ impl PdLog {
         })
     }
 
+    /// Stamp a private import before publishing either the timeline or its detail index.
+    pub(crate) fn prepare_import(&mut self, previous: u64, events: &mut [PdImportEvent]) -> u64 {
+        self.generation = previous.wrapping_add(1);
+        for entry in events {
+            entry.event.gen = self.generation;
+        }
+        for message in &mut self.messages {
+            message.event.gen = self.generation;
+        }
+        self.generation
+    }
+
     /// 用流式解析出的日志与时间线替换自身，盖上新的 generation 并暂存供分页拉取。
+    #[cfg(any(test, feature = "webview"))]
     pub fn install_import(
         &mut self,
         mut next: PdLog,
         mut events: Vec<PdImportEvent>,
     ) -> PdImportSummary {
-        next.generation = self.generation.wrapping_add(1);
-        for item in &mut events {
-            item.event.gen = next.generation;
-        }
-        for message in &mut next.messages {
-            message.event.gen = next.generation;
-        }
+        let generation = next.prepare_import(self.generation, &mut events);
         let total = events.len();
         next.staged_import = events;
-        let generation = next.generation;
         *self = next;
         PdImportSummary { generation, total }
     }
 
     /// 按偏移分页读取流式导入事件；最后一页读完后释放后端暂存列表。
+    #[cfg(any(test, feature = "webview"))]
     pub fn take_import_page(
         &mut self,
         generation: u64,
@@ -838,7 +865,7 @@ fn leaf_text(meta: &Metadata) -> String {
     meta.value().to_string()
 }
 
-fn spec_rev_short(value: &str) -> String {
+pub(crate) fn spec_rev_short(value: &str) -> String {
     if value.contains('1') {
         "V1".into()
     } else if value.contains('2') {
@@ -851,12 +878,19 @@ fn spec_rev_short(value: &str) -> String {
 }
 
 fn direction_of(sop: &str, role: &str, header: Option<&Metadata>) -> String {
+    direction(
+        sop,
+        role,
+        header
+            .and_then(|h| h.get("Cable Plug"))
+            .and_then(|m| m.value().as_str()),
+    )
+}
+
+pub(crate) fn direction(sop: &str, role: &str, cable_plug: Option<&str>) -> String {
     let plug_sop = matches!(sop, "SOP'" | "SOP''" | "SOP'_DEBUG" | "SOP''_DEBUG");
     if plug_sop {
-        let from_plug = header
-            .and_then(|h| h.get("Cable Plug"))
-            .and_then(|m| m.value().as_str())
-            .is_some_and(|v| v.starts_with("Cable Plug"));
+        let from_plug = cable_plug.is_some_and(|v| v.starts_with("Cable Plug"));
         return if from_plug {
             "SRC|SNK←Plug".into()
         } else {
@@ -871,6 +905,13 @@ fn direction_of(sop: &str, role: &str, header: Option<&Metadata>) -> String {
 }
 
 fn format_note(msg_type: &str, quicks: &[String], meta: &Metadata) -> String {
+    if matches!(msg_type, "Vendor_Defined" | "Vendor_Defined_Extended") {
+        return format_vdm_note(meta);
+    }
+    format_quicks(msg_type, quicks)
+}
+
+pub(crate) fn format_quicks(msg_type: &str, quicks: &[String]) -> String {
     match msg_type {
         "Source_Capabilities"
         | "Sink_Capabilities"
@@ -879,7 +920,6 @@ fn format_note(msg_type: &str, quicks: &[String], meta: &Metadata) -> String {
         "Request" | "EPR_Request" => {
             format_request_note(quicks.first().map(String::as_str).unwrap_or(""))
         }
-        "Vendor_Defined" | "Vendor_Defined_Extended" => format_vdm_note(meta),
         _ => quicks.join("  "),
     }
 }

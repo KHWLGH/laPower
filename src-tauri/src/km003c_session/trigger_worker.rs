@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use crate::events::Output;
 use km003c::trigger::{PdoCache, TriggerSession};
 use km003c::{TriggerCommand, TriggerOutcome};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+#[cfg(feature = "webview")]
+use tauri::State;
 
 use crate::AppState;
 
@@ -52,9 +54,9 @@ impl TriggerTranscript {
 #[derive(Serialize)]
 pub(crate) struct TriggerReply {
     #[serde(flatten)]
-    pub(super) outcome: TriggerOutcome,
-    pub(super) transcript: String,
-    pub(super) transcript_truncated: bool,
+    pub(crate) outcome: TriggerOutcome,
+    pub(crate) transcript: String,
+    pub(crate) transcript_truncated: bool,
 }
 
 /// Handles the trigger commands need, kept outside the device slot so a draining stream
@@ -99,7 +101,7 @@ pub(super) fn trigger_loop(
     rx: mpsc::Receiver<TriggerMsg>,
     running: Arc<AtomicBool>,
     pdo_cache: PdoCache,
-    app: AppHandle,
+    app: Output,
     generation: u64,
 ) {
     while running.load(Ordering::Acquire) {
@@ -158,19 +160,59 @@ pub(super) fn trigger_loop(
     }
 }
 
-/// Clears the busy flag however the waiting command ends.
-struct BusyGuard(Arc<AtomicBool>);
+/// Own the busy flag from submission until the worker replies or its channel closes.
+pub(crate) struct PendingTrigger {
+    busy: Arc<AtomicBool>,
+    outcome: mpsc::Receiver<TriggerReply>,
+}
 
-impl Drop for BusyGuard {
+impl Drop for PendingTrigger {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.busy.store(false, Ordering::Release);
     }
+}
+
+impl PendingTrigger {
+    pub(crate) fn wait(self) -> Result<TriggerReply, String> {
+        self.outcome.recv().map_err(|_| "协议控制线程已退出".into())
+    }
+}
+
+pub(crate) fn submit_trigger(
+    generation: u64,
+    req_id: String,
+    cmd: TriggerCommand,
+    state: &AppState,
+) -> Result<PendingTrigger, String> {
+    let (tx, busy, cancel) = {
+        let slot = state.km003c.lock().map_err(|_| "KM003C 控制状态已损坏")?;
+        let control = slot
+            .as_ref()
+            .filter(|control| control.generation == generation)
+            .ok_or("设备未连接或已更换")?;
+        (
+            control.tx.clone(),
+            Arc::clone(&control.busy),
+            Arc::clone(&control.cancel),
+        )
+    };
+    if busy.swap(true, Ordering::AcqRel) {
+        return Err("上一条协议命令仍在执行".into());
+    }
+    // Cleared before sending: a cancel that races the dequeue still applies to this command.
+    cancel.store(false, Ordering::Release);
+    let (reply, outcome) = mpsc::channel();
+    let pending = PendingTrigger { busy, outcome };
+    tx.send(TriggerMsg::Run { cmd, req_id, reply })
+        .map_err(|_| "设备未连接")?;
+    Ok(pending)
 }
 
 /// Run one trigger command on the connected meter and wait for its outcome.
 ///
 /// Replies stream in as `km003c-trigger-progress` events meanwhile. A scan can take
 /// minutes, so the wait happens on a blocking-pool thread, not an async worker.
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) async fn km003c_trigger(
     generation: u64,
@@ -178,38 +220,11 @@ pub(crate) async fn km003c_trigger(
     cmd: TriggerCommand,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, crate::app_error::AppError> {
-    let result: Result<TriggerReply, String> = async {
-        let (tx, busy, cancel) = {
-            let slot = state.km003c.lock().map_err(|_| "KM003C 控制状态已损坏")?;
-            let control = slot
-                .as_ref()
-                .filter(|control| control.generation == generation)
-                .ok_or("设备未连接或已更换")?;
-            (
-                control.tx.clone(),
-                Arc::clone(&control.busy),
-                Arc::clone(&control.cancel),
-            )
-        };
-        if busy.swap(true, Ordering::AcqRel) {
-            return Err("上一条协议命令仍在执行".into());
-        }
-        let guard = BusyGuard(busy);
-        // Cleared before sending: a cancel that races the dequeue still applies to this command.
-        cancel.store(false, Ordering::Release);
-        let (reply, outcome) = mpsc::channel();
-        tx.send(TriggerMsg::Run { cmd, req_id, reply })
-            .map_err(|_| "设备未连接")?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let _guard = guard;
-            outcome.recv()
-        })
+    let pending = submit_trigger(generation, req_id, cmd, state.inner())
+        .map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))?;
+    tauri::async_runtime::spawn_blocking(move || pending.wait())
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|_| "协议控制线程已退出".to_string())
-    }
-    .await;
-    result
+        .map_err(|error| crate::app_error::AppError::new("backendFailure", error.to_string()))?
         .map(|reply| {
             let mut value = serde_json::to_value(&reply).expect("serializable trigger outcome");
             let outcome = reply.outcome;
@@ -231,10 +246,18 @@ pub(crate) async fn km003c_trigger(
 }
 
 /// Abort the command in flight; its reply arrives with code `cancelled`.
+#[cfg(feature = "webview")]
 #[tauri::command(async)]
 pub(crate) fn km003c_cancel_trigger(
     generation: u64,
     state: State<'_, AppState>,
+) -> Result<(), crate::app_error::AppError> {
+    cancel_trigger(generation, &state)
+}
+
+pub(crate) fn cancel_trigger(
+    generation: u64,
+    state: &AppState,
 ) -> Result<(), crate::app_error::AppError> {
     let result: Result<(), String> = (|| {
         let slot = state.km003c.lock().map_err(|_| "KM003C 控制状态已损坏")?;

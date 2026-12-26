@@ -247,7 +247,18 @@ try {
     const jobsPath = resolve(payloadDirectory, 'jobs.json');
     await writeFile(jobsPath, JSON.stringify(reportJobs, null, 2));
     await run(process.execPath, ['scripts/build-dist.mjs']);
-    await run('cargo', ['run', '--locked', '-p', 'lapower', '--example', 'showcase-reports', '--', jobsPath]);
+    await run(process.execPath, [
+      'scripts/native.mjs',
+      'cargo',
+      'run',
+      '--locked',
+      '-p',
+      'lapower',
+      '--example',
+      'showcase-reports',
+      '--',
+      jobsPath,
+    ]);
   }
 } catch (error) {
   if (faults.length) console.error(faults.join('\n'));

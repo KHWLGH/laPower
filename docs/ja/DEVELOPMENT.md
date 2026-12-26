@@ -24,13 +24,13 @@
 
 | 項目 | 要件 | 補足 |
 | --- | --- | --- |
-| Rust | 1.85+ | ワークスペースの `rust-version` |
+| Rust | stable | デスクトップ版は GPUI 0.3.0 とロック済み依存関係を使用。プロトコルクレートの最小バージョンは各マニフェストを参照 |
 | Tauri CLI | 2.12.1 | npm で固定した `@tauri-apps/cli`（`npx --no-install tauri` で実行） |
-| Windows | 10 / 11 | 主な開発・検証環境 |
+| Windows | 10 / 11 | Rust GNU x64 + Zig 0.17.1 + cargo-zigbuild 0.25.1, Direct3D 11 |
 | macOS | 12+ | 最低デプロイ対象。CI は macOS 26、旧 OS 互換性は実機確認が必要 |
 | Node.js | 24 | CI、lint／typecheck／test、フロントエンド生成 |
 
-npm を使用して `package-lock.json` を管理します（CI は `npm ci`）。フロントエンドは標準 ES Modules で、`frontendDist` は生成された `out/` を参照します。Node は Rust コンパイルには参加しませんが、`cargo build`、`cargo test`、`cargo check`、`cargo clippy` より先に `npm run build` が必要です。`src/` 変更後は `out/` を再生成してから Rust バイナリを再リンクしてください。
+既定の GPUI ウィンドウのエントリーポイントは `src-tauri/src/desktop/mod.rs` です。`src/` に旧版の ES Modules、4 言語の辞書、設定の既定値、オフライン素材を置いています。`package-lock.json` と `Cargo.lock` を管理し、Cargo でビルド、テスト、チェック、Clippy を行う前に `npm ci` と `npm run build` を実行します。`build.rs` は `out/` の更新日時を調べ、Node で辞書を生成し、アイコンを埋め込みます。`src/` を変更したら `out/` を再生成して再リンクします。
 
 ## ビルドと実行
 
@@ -43,18 +43,19 @@ npm run dev
 
 | コマンド | 用途 |
 | --- | --- |
-| `npm run dev` | 開発用フロントエンドを自動生成してネイティブアプリを起動 |
-| `npm run dev:web` | 模擬デバイスのブラウザープレビューを起動（`-- --port 4174` でポート変更可） |
-| `npm run build` | Cargo 埋め込み用の開発用フロントエンド `out/` を生成 |
-| `npm run build:app` | 圧縮済みフロントエンドを自動生成しローカルインストーラーをビルド |
+| `npm run dev` | 共通リソースを生成して GPUI ウィンドウを起動 |
+| `npm run dev:webview` | `webview` 機能を有効にして `--webview` で旧 Tauri 版を起動 |
+| `npm run dev:web` | 模擬デバイスで旧画面をブラウザープレビュー（`-- --port 4174` でポート変更） |
+| `npm run build` | 開発用の `out/` を生成 |
+| `npm run build:app` | GPUI のリリース実行ファイルとインストーラーを生成 |
 
-`beforeDevCommand` と `beforeBuildCommand` がそれぞれフロントエンドを生成するため、事前の手動 `npm run build` / `npm run build:dist` は不要です（Cargo を直接実行する場合は先に `out/` が必要）。開発ビルドにホットリロードはなく、`src/` 変更後は `dev` を再起動するか再リンクします。配布物はローカルでは `target/release/bundle/`、CI では `target/<target>/release/bundle/` に出力されます。
+開発時は `scripts/native.mjs` が固定バージョンの Tauri CLI を呼び出します。配布時には圧縮したリソースを生成し、`cargo build --locked` でコンパイルしてから、実行ファイルを `tauri bundle` に渡します。実行ファイルのみのビルドは `npm run build:app -- --no-bundle` です。出力先は `target/release/bundle/`、ターゲット指定時は `target/<target>/release/bundle/` です。`LAPOWER_PROFILE_DIR` を設定すると、テスト用の設定と背景を `data/`、復元ファイルを `cache/` に保存します。
 
-### Windows のビルドスクリプトがウイルス対策ソフトにブロックされる場合
+### Zig を使った Windows x64 ビルド
 
-Cargo が `libc` の `build-script-build` を実行する前に `os error 5` / `os error 32` が発生しウイルス対策ソフトが同パスを遮断する場合、対象はビルド時プログラムでありアプリの実行時バイナリではありません。ローカルの Windows/MSVC + Kaspersky 環境で `libc 0.2.189` が最適化レベル 2 で遮断され、レベル 0 で通ることを確認しています。
+Rust の GNU ホストツールチェーンを `rustup toolchain install stable-x86_64-pc-windows-gnu` で導入し、Zig 0.17.1 と cargo-zigbuild 0.25.1 に PATH を通します。`npm run dev`、`npm run check:all`、`npm run build:app` は子プロセス用のツールチェーンを設定します。Cargo の個別コマンドを使う場合は、先に `npm run build` を実行してから `npm run cargo -- test --workspace --locked` のように引数を渡します。
 
-ルートの `Cargo.toml` では `[profile.dev.package.libc] opt-level = 0` を設定しています（dev／test に適用され、release や他依存関係は変更せず；`profile.dev.build-override` では既存の `package."*"` を上書き不可）。設定更新後は `target/` 全削除なしでビルドを再実行できます。引き続き遮断される場合は検知名・パス・ハッシュを保存してください。
+`scripts/native.mjs` は `zig cc` でローカルのツールをコンパイルします。C/C++ のコンパイルと Rust のリンクは cargo-zigbuild を介して Zig が処理し、アイコン、バージョン情報、GPUI マニフェストは `zig rc` で生成します。GPUI のビルドスクリプトが指定したエントリーポイントとオプションでシステムの D3DCompiler_47 がシェーダーをコンパイルし、アプリに埋め込みます。ツールと Zig キャッシュは既定で Cargo の `target/` 内に作成され、`npm run clean:build` で削除できます。
 
 ### クリーンアップの段階
 
@@ -79,7 +80,7 @@ npm run clean:build -- --dry-run
 
 「このアプリについて」は同梱の `src/third-party-components.json` と、必要時に読み込む `src/legal-notices.json` を参照します。Cargo 実行時依存関係・同梱資産・ライセンス入力を変更したら `npm run components:generate` を実行し、生成物と必要資料をコミットして `npm run components:check` で照合してください（生成ファイルの手動編集は禁止）。
 
-スクリプトはオフライン・`--locked` の Cargo metadata/tree で 4 デスクトップ対象の normal 依存を保守的に統合します（workspace・開発/ビルド専用・手続きマクロを除外；キャッシュ不足時は事前に `cargo fetch --locked` が必要）。ライセンス本文は [`COPYRIGHT`](../../COPYRIGHT)、[`LICENSE`](../../LICENSE)、[`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0)、ローカル Cargo キャッシュ、`licenses/materials.json` の補足資料（バージョン・revision・上流パス・SHA-256 を記録；審査済み固定版例外のみ欠落を許容）から収集します。通常のフロントエンドビルドは生成済みファイルの検証・コピーのみで Cargo や通信を行いません。
+ネイティブ版とオプションの WebView 版の実行時依存を併せて監査します。スクリプトはオフライン・`--locked` の Cargo metadata/tree で 4 デスクトップ対象の normal 依存を保守的に統合します（workspace・開発/ビルド専用・手続きマクロを除外；キャッシュ不足時は事前に `cargo fetch --locked` が必要）。ライセンス本文は [`COPYRIGHT`](../../COPYRIGHT)、[`LICENSE`](../../LICENSE)、[`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0)、ローカル Cargo キャッシュ、`licenses/materials.json` の補足資料（バージョン・revision・上流パス・SHA-256 を記録；審査済み固定版例外のみ欠落を許容）から収集します。通常のフロントエンドビルドは生成済みファイルの検証・コピーのみで Cargo や通信を行いません。
 
 リリース Tag のソースアーカイブにはローカルキャッシュや SDK が含まれないため、アーカイブからビルドする際は `cargo fetch --locked` と `npm ci` で依存ソースを取得してください。自作貢献の著作権表示は `Copyright (C) 2026 KHWLGH` に固定され、Git 著作者情報から譲渡を推定しません（範囲詳細は [`COPYRIGHT`](../../COPYRIGHT) を参照）。
 
@@ -131,12 +132,12 @@ GitHub **Actions → CI → Run workflow** からブランチ／タグを選択�
 
 | 対象 | Runner | Rust target | パッケージ |
 | --- | --- | --- | --- |
-| Windows x64 | `windows-2022` | `x86_64-pc-windows-msvc` | MSI、NSIS EXE（`_setup`）、ポータブル ZIP |
+| Windows x64 | `windows-2022` | `x86_64-pc-windows-gnu` | MSI、NSIS EXE（`_setup`）、ポータブル ZIP |
 | Linux x64 | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | DEB、RPM、AppImage |
 | macOS Intel | `macos-26-intel` | `x86_64-apple-darwin` | DMG |
 | macOS Apple Silicon | `macos-26` | `aarch64-apple-darwin` | DMG |
 
-4 対象すべて成功すると `release-packages`（8 パッケージと `SHA256SUMS`、`sha256sum -c SHA256SUMS` で検証）を生成します。Windows ポータブル版（`laPower_<version>_windows-x64_portable.zip`）は WebView2 Runtime 環境下で `laPower.exe` を直接実行でき、標準ユーザーデータ領域を使用します。macOS は検証用に `.app` を残すため `--bundles app,dmg` を指定します（公開物は DMG のみ）。自動リリース運用前に Windows、両 Mac（macOS 12 含む）、udev 設定済み Linux で実機検証してください。
+4 対象すべて成功すると `release-packages`（8 パッケージと `SHA256SUMS`、`sha256sum -c SHA256SUMS` で検証）を生成します。Windows ポータブル版（`laPower_<version>_windows-x64_portable.zip`）は Direct3D 11 環境下で `laPower.exe` を直接実行でき、標準ユーザーデータ領域を使用します。macOS は検証用に `.app` を残すため `--bundles app,dmg` を指定します（公開物は DMG のみ）。自動リリース運用前に Windows、両 Mac（macOS 12 含む）、udev 設定済み Linux で実機検証してください。
 
 ### バージョンタグによる自動公開
 
@@ -147,7 +148,7 @@ git tag v0.3.0
 git push origin v0.3.0
 ```
 
-CI は Node.js 24、Rust stable、Tauri CLI 2.12.1、`tauri-apps/tauri-action@v1` を使用します（Linux は glibc 互換のため Ubuntu 22.04 固定）。全チェックとビルド成功後、`release` job が `GITHUB_TOKEN`（`contents: write` 必須）でドラフトを作成し、8 配布物と `SHA256SUMS` をアップロード・数／サイズ／SHA-256 検証して自動公開します。同一 ref は直列実行され、失敗時はドラフトを残して再実行で置換可能です（公開済み同名 Release は上書き拒否）。Windows 署名なし、macOS は ad-hoc 署名、Linux は udev 自動設定なしです。
+CI は Node.js 24、Rust stable、Tauri CLI 2.12.1、`npm run build:app` を使用します（Linux は glibc 互換のため Ubuntu 22.04 固定）。全チェックとビルド成功後、`release` job が `GITHUB_TOKEN`（`contents: write` 必須）でドラフトを作成し、8 配布物と `SHA256SUMS` をアップロード・数／サイズ／SHA-256 検証して自動公開します。同一 ref は直列実行され、失敗時はドラフトを残して再実行で置換可能です（公開済み同名 Release は上書き拒否）。Windows 署名なし、macOS は ad-hoc 署名、Linux は udev 自動設定なしです。
 
 ## 品質チェック
 
@@ -197,7 +198,7 @@ done
 
 「設定 → 外観と言語 → 言語」でシステムに従う・简体中文・繁體中文・English・日本語を選択でき、接続・記録・データ・表示範囲・フィルター・選択メッセージを保持したまま即時反映・保存されます（設定リセットで自動モードへ復帰）。
 
-Linux は `LC_ALL → LC_MESSAGES → LANG` の順で最初の非空値を使用し、Windows／macOS は OS 標準ロケール（不可時は WebView 優先言語、最終フォールバックは英語）を用います。地域より文字体系 `Hans`/`Hant` を優先し、それ以外は `CN`/`SG`・無地域 `zh` → 簡体字、`TW`/`HK`/`MO` → 繁体字、`ja` → 日本語、その他（`C`/`POSIX` 含む）→ 英語になります（大文字小文字・`_`・符号化・修飾子を正規化；手動選択を優先）。
+Linux は `LC_ALL → LC_MESSAGES → LANG` の順で最初の非空値を使用し、Windows／macOS は OS 標準ロケール（GPUI は検出できない場合に英語を使用）を用います。地域より文字体系 `Hans`/`Hant` を優先し、それ以外は `CN`/`SG`・無地域 `zh` → 簡体字、`TW`/`HK`/`MO` → 繁体字、`ja` → 日本語、その他（`C`/`POSIX` 含む）→ 英語になります（大文字小文字・`_`・符号化・修飾子を正規化；手動選択を優先）。
 
 ```bash
 LANG=en_US.UTF-8 ./laPower.AppImage
@@ -244,6 +245,8 @@ console.log(await app.diagnostics());
 
 ## 開発用プレビュー
 
+この節のブラウザーと画像生成ツールは旧 WebView 版を対象とします。ネイティブ画面は `npm run dev` で確認します。
+
 `tools/showcase/` は仮想 WITRN K2／POWER-Z KM003C、決定的な曲線、PD メッセージ、プロトコル制御結果を提供する独立ブラウザー開発ツールです（実機通信なし・`src/`/`out/`/インストーラーへ非同梱）。
 
 ```bash
@@ -254,7 +257,7 @@ npm run showcase:capture
 ```
 
 - **対話プレビュー**：`http://127.0.0.1:4173` で起動し（`-- --port 4174` や `/app/?theme=dark`・`/app/?theme=system` 指定可）、120 秒データ投入・凍結・再開・10 秒進行・リセットを行えます。
-- **スクリーンショット生成**：Chromium 1280×800 × 2× DPI で 2560×1600 の UI 画像（完全タイトルバー）と 1920×1080／1920×1340 レポート画像を出力します（モニターレポートは `cargo run --locked -p lapower --example showcase-reports` 経由、メイン画面のみなら `--page record,pd,trigger,detection,settings` で Rust 不要）。詳細は `npm run showcase:capture -- --help`。
+- **スクリーンショット生成**：Chromium 1280×800 × 2× DPI で 2560×1600 の UI 画像（完全タイトルバー）と 1920×1080／1920×1340 レポート画像を出力します（モニターレポートは `npm run cargo -- run --locked -p lapower --example showcase-reports` 経由、メイン画面のみなら `--page record,pd,trigger,detection,settings` で Rust 不要）。詳細は `npm run showcase:capture -- --help`。
 - **サンプルとデバッグ自動化**：`tools/showcase/scenario.js` で波形や PDO を調整し、生 PD 変更時は Rust 環境で `node tools/showcase/generate-pd.mjs` を実行して `pd-fixtures.json` を再生成します。debug ビルドの `video_export_pick` はローカル自動化用に `LAPOWER_VIDEO_TARGET` による保存先指定に対応します（release ビルドはネイティブダイアログのみ）。
 - **フォント検証**：`node tools/showcase/verify-appearance.mjs` で繁体字中国語ライト／ダークと 100% / 125% / 150% DPI の DOM・Canvas フォントを `output/appearance-verification/` に検証します。
 
@@ -264,6 +267,9 @@ npm run showcase:capture
 
 | コマンド | 用途 |
 | --- | --- |
+| `npm run bench:gpui` | 同じ入力で JS と Rust のリリース版を比較し、数値、描画点、欠測区間を照合 |
+| `npm run bench:gpui:window -- --rapid` | ネイティブ画面のズーム、タイムライン、連続ホイール操作を計測。`--append` で記録中の追加と追従も確認 |
+| `node bench/startup.mjs --webview-b --runs 20` | `npm run cargo -- build --locked -p lapower --features webview` で作成した同一のデバッグ実行ファイルを両モードで交互に起動 |
 | `node bench/core.mjs` | 列ストレージ・バケット・範囲統計・電力量積分 |
 | `node bench/core.mjs --compare` | `bench/baselines/` ベースラインとの複数回比較 |
 | `node bench/core.mjs --verify-baseline` | 正確性とスキーマの単回検証（時間計測なし・CI 向け） |
@@ -274,7 +280,7 @@ npm run showcase:capture
 | `node bench/extrema.mjs` | 全件スキャンと極値インデックスの比較 |
 | `node bench/startup.mjs` | ネイティブコールドスタート各段階の計測（必要時手動） |
 | `node bench/packaging.mjs` | `out/` 配布ファイル集合と参照整合性の検証 |
-| `cargo bench -p lapower` | Rust プロトコルデコード・エンコード・選択パス計測 |
+| `npm run cargo -- bench -p lapower` | Rust プロトコルデコード・エンコード・選択パス計測 |
 
 ## CI チェック
 
@@ -298,11 +304,12 @@ Debian／Ubuntu の依存パッケージと手順（Linux 実機は継続的 CI 
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential curl file pkg-config libssl-dev libudev-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan1 \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
   librsvg2-dev libxdo-dev patchelf
 npm ci
 npm run build
-npx --no-install tauri build
+npm run build:app
 ```
 
 ### udev ルール（必須）
@@ -320,12 +327,12 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="5fc9", TAG+="uaccess"
 
 ## macOS でのビルド
 
-Xcode Command Line Tools、Rust stable、npm で固定した Tauri CLI が必要です：
+Xcode + Command Line Tools、Rust stable、npm で固定した Tauri CLI が必要です：
 
 ```bash
 npm ci
 npm run build
-npx --no-install tauri build
+npm run build:app
 ```
 
 macOS private API の Cargo feature と `tauri.macos.conf.json` を一致させてください。ビルドは `signingIdentity: "-"`（ad-hoc 署名）と `minimumSystemVersion: "12.0"` を用います（CI は `MACOSX_DEPLOYMENT_TARGET=12.0` と `TAURI_BUNDLER_DMG_IGNORE_CI=false` を設定）。初回起動手順は [README ダウンロードとインストール](../../README.ja.md#-ダウンロードとインストール)を参照し、出荷前に Intel／Apple Silicon Mac（macOS 12 含む）で GUI と実機接続を検証してください。

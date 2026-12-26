@@ -433,6 +433,26 @@ pub(super) fn image_report(
     path: &Path,
     cancel: &AtomicBool,
 ) -> std::result::Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("report export was cancelled".into());
+    }
+    let mut options = payload.options;
+    options.height = payload.output_size().1;
+    paint_png(&options, &payload.palette, path, |canvas| {
+        scene::render(canvas, &canvas.palette, payload, 0);
+        if cancel.load(Ordering::Acquire) {
+            return Err("report export was cancelled".into());
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn paint_png(
+    options: &VideoOptions,
+    colors: &VideoPalette,
+    path: &Path,
+    paint: impl FnOnce(&Canvas) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
@@ -441,28 +461,26 @@ pub(super) fn image_report(
             }
         }
     }
-    if cancel.load(Ordering::Acquire) {
-        return Err("report export was cancelled".into());
-    }
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED)
             .ok()
             .map_err(|error| error.to_string())?;
     }
     let _apartment = Apartment;
-    let mut options = payload.options;
-    let (width, height) = payload.output_size();
-    options.height = height;
-    let canvas = Canvas::new(&options, &payload.palette).map_err(|error| error.to_string())?;
-    let mut pixels = vec![0; width as usize * height as usize * 4];
-    canvas
-        .draw_frame(payload, 0, &mut pixels)
-        .map_err(|error| error.to_string())?;
-    if cancel.load(Ordering::Acquire) {
-        return Err("report export was cancelled".into());
+    let canvas = Canvas::new(options, colors).map_err(|error| error.to_string())?;
+    unsafe {
+        canvas.target.BeginDraw();
     }
+    let result = paint(&canvas);
+    unsafe {
+        canvas
+            .target
+            .EndDraw(None, None)
+            .map_err(|error| error.to_string())?;
+    }
+    result?;
     canvas
-        .save_png(path, height)
+        .save_png(path, options.height)
         .map_err(|error| error.to_string())
 }
 

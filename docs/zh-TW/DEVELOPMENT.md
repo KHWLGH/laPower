@@ -24,13 +24,13 @@
 
 | 組件 | 要求 | 說明 |
 | --- | --- | --- |
-| Rust | 1.85+ | 工作區 `rust-version` |
+| Rust | stable | 桌面版依 GPUI 0.3.0 與鎖定的相依套件建置，協定庫的最低版本另見各清單 |
 | Tauri CLI | 2.12.1 | npm 鎖定的 `@tauri-apps/cli`，透過 `npx --no-install tauri` 呼叫 |
-| Windows | 10 / 11 | 當前開發與驗證平台 |
+| Windows | 10 / 11 | Rust GNU x64 + Zig 0.17.1 + cargo-zigbuild 0.25.1, Direct3D 11 |
 | macOS | 12+ | 最低部署目標；CI 使用 macOS 26，舊系統相容性需實機驗證 |
 | Node.js | 24 | CI、lint / typecheck / test / 前端產物 |
 
-專案使用 npm 並提交 `package-lock.json`（CI 使用 `npm ci`）。前端為原生 ES Modules，`frontendDist` 指向產生的 `out/`。雖然 Node 不參與 Rust 編譯，但 `npm run build` 必須先於 `cargo build`、`cargo test`、`cargo check` 和 `cargo clippy`；修改 `src/` 後需重建 `out/` 並重新連結 Rust 二進位檔。
+桌面視窗入口為 `src-tauri/src/desktop/mod.rs`，預設建置只啟用 GPUI。保留 `src/` 中的舊版 ES Modules、四語詞典、設定預設值及離線資源。提交 `package-lock.json` 與 `Cargo.lock`。先執行 `npm ci` 與 `npm run build`，再單獨執行 `cargo build`、`test`、`check` 或 `clippy`。`build.rs` 會檢查 `out/` 時效，呼叫 Node 從原始碼產生原生詞典並嵌入圖示。修改 `src/` 後需要重建 `out/` 並重新連結。
 
 ## 建置與運行
 
@@ -43,18 +43,19 @@ npm run dev
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run dev` | 自動產生開發前端並啟動原生應用程式 |
-| `npm run dev:web` | 啟動模擬裝置瀏覽器預覽（可加 `-- --port 4174` 改連接埠） |
-| `npm run build` | 單獨產生供 Cargo 內嵌的開發前端 `out/` |
-| `npm run build:app` | 自動產生壓縮前端並建置本機安裝包 |
+| `npm run dev` | 產生共用資源並啟動 GPUI 視窗 |
+| `npm run dev:webview` | 啟用 `webview` 特性並以 `--webview` 啟動舊版 Tauri 視窗 |
+| `npm run dev:web` | 瀏覽器模擬預覽舊介面（可加 `-- --port 4174`） |
+| `npm run build` | 產生開發用 `out/` |
+| `npm run build:app` | 建置 GPUI 發佈程式和本機安裝包 |
 
-`dev` 的 `beforeDevCommand` 與打包的 `beforeBuildCommand` 會自動建置對應前端，無需手動前置執行 `npm run build` 或 `npm run build:dist`；但直接執行 Cargo 檢查前仍須先產生 `out/`。開發模式不提供前端熱更新，修改 `src/` 後需重啟 `dev` 或重新連結。本機發佈產物預設輸出到 `target/release/bundle/`，CI 依目標輸出到 `target/<target>/release/bundle/`。
+`scripts/native.mjs` 在開發時呼叫鎖定的 Tauri CLI。打包時先產生壓縮資源，再呼叫 `cargo build --locked`，最後將原生執行檔交給 `tauri bundle`。只產生執行檔可用 `npm run build:app -- --no-bundle`。本機安裝包在 `target/release/bundle/`，指定目標時在 `target/<target>/release/bundle/`。可用 `LAPOWER_PROFILE_DIR` 指定原生測試目錄，其中 `data/` 儲存偏好與背景，`cache/` 存放復原檔案。
 
-### Windows 建置指令碼遭防毒軟體攔截
+### Windows x64 的 Zig 建置
 
-若 Cargo 在執行 `libc` 的 `build-script-build` 前回報「拒絕存取（os error 5）」或檔案占用（os error 32）且遭防毒軟體攔截，受影響的僅為編譯期輔助程式而非應用程式執行階段。已在本機 Windows/MSVC 與 Kaspersky 環境驗證 `libc 0.2.189` 在 `opt-level = 2` 時觸發攔截、設為 `0` 時正常。
+安裝 Rust GNU 主機工具鏈（`rustup toolchain install stable-x86_64-pc-windows-gnu`），將 Zig 0.17.1 和 cargo-zigbuild 0.25.1 加入 PATH。`npm run dev`、`npm run check:all` 與 `npm run build:app` 會在子程序內設定工具鏈。個別呼叫 Cargo 時，先執行 `npm run build`，再以 `npm run cargo -- test --workspace --locked` 等指令傳入原有參數。
 
-根目錄 `Cargo.toml` 為此在 `[profile.dev.package.libc]` 設定 `opt-level = 0`（同時作用於 dev 與 test，不影響 release 及其餘相依套件；`profile.dev.build-override` 無法覆蓋既有 `package."*"`）。更新設定後直接重跑建置即可，無需清空 `target/`。若仍遭攔截，請保留防毒軟體的偵測名、路徑與雜湊以便查核回報。
+`scripts/native.mjs` 使用 `zig cc` 編譯本機工具轉接程式，C/C++ 編譯和 Rust 連結由 cargo-zigbuild 轉交 Zig。圖示、版本資訊與 GPUI 資訊清單由 `zig rc` 產生。GPUI 依建置指令碼的參數呼叫系統 D3DCompiler_47 編譯著色器，並將結果嵌入應用程式。工具與 Zig 快取預設位於 Cargo 的 `target/`，可透過 `npm run clean:build` 一併清理。
 
 ### 分級清理
 
@@ -79,7 +80,7 @@ npm run clean:build -- --dry-run
 
 關於頁使用隨包產生的 `src/third-party-components.json` 元件清單與按需載入的 `src/legal-notices.json` 全文目錄。修改 Cargo 執行相依套件、內建資源或授權輸入後，執行 `npm run components:generate` 並提交產物與補充材料，再用 `npm run components:check` 校對（勿手改產生檔案）。
 
-指令碼透過離線 `--locked` 的 Cargo metadata/tree 保守合併四個桌面目標的 normal 相依套件（排除工作區、純開發/建置及程序巨集套件；相依快取缺失時需先連網 `cargo fetch --locked`）。授權全文來自 [`COPYRIGHT`](../../COPYRIGHT)、[`LICENSE`](../../LICENSE)、[`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0)、本機 Cargo 快取及 `licenses/materials.json` 登記的預存補件（記錄版本、revision、上游路徑與 SHA-256；僅經審核的固定版本例外可繞過缺件檢查）。一般前端建置只校對並複製已有清單，不呼叫 Cargo 或網路。
+原生與選用 WebView 的執行階段相依套件合併稽核。指令碼透過離線 `--locked` 的 Cargo metadata/tree 保守合併四個桌面目標的 normal 相依套件（排除工作區、純開發/建置及程序巨集套件；相依快取缺失時需先連網 `cargo fetch --locked`）。授權全文來自 [`COPYRIGHT`](../../COPYRIGHT)、[`LICENSE`](../../LICENSE)、[`LICENSE.LGPL-3.0`](../../LICENSE.LGPL-3.0)、本機 Cargo 快取及 `licenses/materials.json` 登記的預存補件（記錄版本、revision、上游路徑與 SHA-256；僅經審核的固定版本例外可繞過缺件檢查）。一般前端建置只校對並複製已有清單，不呼叫 Cargo 或網路。
 
 發佈 Tag 的原始碼封存不含本機快取或系統 SDK，從封存離線/復現建置前需透過 `cargo fetch --locked` 與 `npm ci` 取得鎖定的相依原始碼與工具鏈。自有貢獻著作權行固定為 `Copyright (C) 2026 KHWLGH`，不因 Git 作者推定轉讓，範圍細節見 [`COPYRIGHT`](../../COPYRIGHT)。
 
@@ -131,12 +132,12 @@ npm run version:set -- 0.3.0
 
 | 目標 | Runner | Rust target | 安裝包 |
 | --- | --- | --- | --- |
-| Windows x64 | `windows-2022` | `x86_64-pc-windows-msvc` | MSI、NSIS EXE（`_setup`）、便攜 ZIP |
+| Windows x64 | `windows-2022` | `x86_64-pc-windows-gnu` | MSI、NSIS EXE（`_setup`）、便攜 ZIP |
 | Linux x64 | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | DEB、RPM、AppImage |
 | macOS Intel | `macos-26-intel` | `x86_64-apple-darwin` | DMG |
 | macOS Apple Silicon | `macos-26` | `aarch64-apple-darwin` | DMG |
 
-四目標全部成功後彙總 `release-packages`（含全部八個產物及 `SHA256SUMS`，可用 `sha256sum -c SHA256SUMS` 校驗）。Windows 便攜 ZIP 命名為 `laPower_<版本>_windows-x64_portable.zip`，解壓後直接執行 `laPower.exe`（需 WebView2 Runtime，設定仍讀取標準使用者資料目錄）。macOS 建置顯式傳遞 `--bundles app,dmg` 以保留 `.app` 供簽章與中繼資料校驗（僅發佈 DMG）。首次啟用自動發佈前，須在實機驗收 Windows、兩架構 Mac（含 macOS 12 相容性）及設定 udev 後的 Linux 裝置連線。
+四目標全部成功後彙總 `release-packages`（含全部八個產物及 `SHA256SUMS`，可用 `sha256sum -c SHA256SUMS` 校驗）。Windows 便攜 ZIP 命名為 `laPower_<版本>_windows-x64_portable.zip`，解壓後直接執行 `laPower.exe`（需 Direct3D 11，設定仍讀取標準使用者資料目錄）。macOS 建置顯式傳遞 `--bundles app,dmg` 以保留 `.app` 供簽章與中繼資料校驗（僅發佈 DMG）。首次啟用自動發佈前，須在實機驗收 Windows、兩架構 Mac（含 macOS 12 相容性）及設定 udev 後的 Linux 裝置連線。
 
 ### 推送版本 Tag 自動發佈
 
@@ -147,7 +148,7 @@ git tag v0.3.0
 git push origin v0.3.0
 ```
 
-CI 使用 Node.js 24、Rust stable、Tauri CLI 2.12.1 與 `tauri-apps/tauri-action@v1`（Linux 固定 Ubuntu 22.04 以控制 glibc 依賴版本）。全部質量檢查與四平台打包通過後，發佈任務透過 `GITHUB_TOKEN`（需 `contents: write` 權限）建立草稿、上傳八個產物與 `SHA256SUMS`、校驗遠端檔案大小與 SHA-256 後自動公開 Release。同 ref 串列執行且不取消正在上傳的任務；上傳失敗保留草稿供重跑替換，已公開的同名 Release 拒絕覆蓋。Windows 安裝包未憑證簽章，macOS 為 ad-hoc 簽章，Linux 安裝包不設定 udev 權限。
+CI 使用 Node.js 24、Rust stable、Tauri CLI 2.12.1 與 `npm run build:app`（Linux 固定 Ubuntu 22.04 以控制 glibc 依賴版本）。全部質量檢查與四平台打包通過後，發佈任務透過 `GITHUB_TOKEN`（需 `contents: write` 權限）建立草稿、上傳八個產物與 `SHA256SUMS`、校驗遠端檔案大小與 SHA-256 後自動公開 Release。同 ref 串列執行且不取消正在上傳的任務；上傳失敗保留草稿供重跑替換，已公開的同名 Release 拒絕覆蓋。Windows 安裝包未憑證簽章，macOS 為 ad-hoc 簽章，Linux 安裝包不設定 udev 權限。
 
 ## 質量檢查
 
@@ -197,7 +198,7 @@ done
 
 在「設定 → 外觀與語言 → 語言」可選擇跟隨系統、简体中文、繁體中文、English、日本語；切換立即生效並儲存偏好，保留連線、記錄、資料、圖表範圍、篩選與選中報文（重設設定回到自動模式）。
 
-Linux 按第一項非空的 `LC_ALL → LC_MESSAGES → LANG` 偵測；Windows / macOS 使用原生系統 locale，不可用時取 WebView 首選語言，最終回退英文。指令碼標籤 `Hans` / `Hant` 優先於區域判定；否則 `CN`/`SG` 與無區域 `zh` 對應簡中，`TW`/`HK`/`MO` 對應繁中，`ja` 對應日文，其餘含 `C`/`POSIX` 對應英文（統一規範化大小寫、底線與編碼後綴；手動選擇覆蓋自動偵測）。
+Linux 按第一項非空的 `LC_ALL → LC_MESSAGES → LANG` 偵測；Windows / macOS 使用原生系統 locale，GPUI 在偵測失敗時回退英文。指令碼標籤 `Hans` / `Hant` 優先於區域判定；否則 `CN`/`SG` 與無區域 `zh` 對應簡中，`TW`/`HK`/`MO` 對應繁中，`ja` 對應日文，其餘含 `C`/`POSIX` 對應英文（統一規範化大小寫、底線與編碼後綴；手動選擇覆蓋自動偵測）。
 
 ```bash
 LANG=en_US.UTF-8 ./laPower.AppImage
@@ -244,6 +245,8 @@ console.log(await app.diagnostics());
 
 ## 開發展示工具
 
+本節的瀏覽器與截圖工具展示舊版 WebView 配置。原生視窗使用 `npm run dev` 驗收。
+
 `tools/showcase/` 是獨立瀏覽器開發工具，提供虛擬 WITRN K2 與 POWER-Z KM003C、確定性曲線、PD 報文及協定控制結果（標題列採用與主應用一致的圖示與樣式；工具不連真機且不進入 `src/`、`out/` 或安裝包）。
 
 ```bash
@@ -254,7 +257,7 @@ npm run showcase:capture
 ```
 
 - **互動預覽**：監聽 `http://127.0.0.1:4173`（支援 `-- --port 4174` 改連接埠、`/app/?theme=dark` 或 `/app/?theme=system`），外層工具列支援一鍵填充 120 秒展示資料、凍結/繼續模擬、步進 10 秒與重設預覽。
-- **截圖產生**：Chromium 1280×800 × 2× DPI 產生 2560×1600 主介面圖（保留完整標題列），以及 1920×1080 / 1920×1340 報告樣式圖（監控報告經 `cargo run --locked -p lapower --example showcase-reports` 渲染；僅抓主介面可用 `--page record,pd,trigger,detection,settings` 跳過 Rust 編譯）。可用 `--language`、`--theme`、`--page`、`--output` 篩選；詳細參數見 `npm run showcase:capture -- --help`。
+- **截圖產生**：Chromium 1280×800 × 2× DPI 產生 2560×1600 主介面圖（保留完整標題列），以及 1920×1080 / 1920×1340 報告樣式圖（監控報告經 `npm run cargo -- run --locked -p lapower --example showcase-reports` 渲染；僅抓主介面可用 `--page record,pd,trigger,detection,settings` 跳過 Rust 編譯）。可用 `--language`、`--theme`、`--page`、`--output` 篩選；詳細參數見 `npm run showcase:capture -- --help`。
 - **樣例與韌體除錯**：修改 `tools/showcase/scenario.js` 調整虛擬曲線與 PDO；修改原始 PD 樣例後用 `node tools/showcase/generate-pd.mjs` 重建 `pd-fixtures.json`（臨時產物寫入 `output/`）。debug 建置中 `video_export_pick` 支援讀取 `LAPOWER_VIDEO_TARGET` 跳過原生儲存對話框以服務本機自動化（release 建置僅走原生對話框）。
 - **外觀字型核查**：執行 `node tools/showcase/verify-appearance.mjs` 檢查繁體中文淺深主題與 100% / 125% / 150% DPI 下的 DOM 與 Canvas 字型，結果寫入 `output/appearance-verification/`。
 
@@ -264,6 +267,9 @@ npm run showcase:capture
 
 | 命令 | 用途 |
 | --- | --- |
+| `npm run bench:gpui` | 共用原始測試資料，對照 JS 與發佈版 Rust 並核對數值、投影與斷線 |
+| `npm run bench:gpui:window -- --rapid` | 在原生視窗測量縮放、時間軸與連續滾輪。加 `--append` 同時測錄製追加與跟隨 |
+| `node bench/startup.mjs --webview-b --runs 20` | 用 `npm run cargo -- build --locked -p lapower --features webview` 產生的同一偵錯程式交替啟動兩端 |
 | `node bench/core.mjs` | 列存儲、分桶、範圍統計與能量積分基準 |
 | `node bench/core.mjs --compare` | 與 `bench/baselines/` 基線進行多輪對照 |
 | `node bench/core.mjs --verify-baseline` | 單次正確性與基線結構校驗（不計時，供 CI 使用） |
@@ -274,7 +280,7 @@ npm run showcase:capture
 | `node bench/extrema.mjs` | 逐點掃描與極值索引演算法對照 |
 | `node bench/startup.mjs` | 原生冷啟動分段探測（按需手動執行） |
 | `node bench/packaging.mjs` | 檢查 `out/` 發貨檔案集合與資源引用 |
-| `cargo bench -p lapower` | Rust 協定解碼、編碼與選擇路徑基準 |
+| `npm run cargo -- bench -p lapower` | Rust 協定解碼、編碼與選擇路徑基準 |
 
 ## CI 門禁
 
@@ -298,11 +304,12 @@ Debian / Ubuntu 編譯依賴與建置步驟（Linux 未接入持續硬體迴歸�
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential curl file pkg-config libssl-dev libudev-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig1-dev libvulkan1 \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
   librsvg2-dev libxdo-dev patchelf
 npm ci
 npm run build
-npx --no-install tauri build
+npm run build:app
 ```
 
 ### udev 規則（必需）
@@ -320,12 +327,12 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="5fc9", TAG+="uaccess"
 
 ## macOS 自行編譯
 
-需 Xcode Command Line Tools、Rust 穩定版與 npm 鎖定的 Tauri CLI：
+需 Xcode + Command Line Tools、Rust 穩定版與 npm 鎖定的 Tauri CLI：
 
 ```bash
 npm ci
 npm run build
-npx --no-install tauri build
+npm run build:app
 ```
 
 macOS private API 的 Cargo feature 與 `tauri.macos.conf.json` 須保持一致。建置使用 `signingIdentity: "-"`（ad-hoc 簽章）與 `minimumSystemVersion: "12.0"`（CI 設定 `MACOSX_DEPLOYMENT_TARGET=12.0` 及 `TAURI_BUNDLER_DMG_IGNORE_CI=false`）。首次開啟方式見 [README 下載與安裝](../../README.zh-TW.md#-下載與安裝)；正式發佈前仍需在 Intel / Apple Silicon Mac（含 macOS 12）實機驗收 GUI 與硬體連線。

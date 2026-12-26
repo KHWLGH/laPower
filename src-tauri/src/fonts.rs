@@ -29,6 +29,7 @@ pub struct SystemFontInfo {
     pub faces: Vec<SystemFontFace>,
 }
 
+#[cfg(any(windows, feature = "webview"))]
 fn backend_error(detail: impl ToString) -> AppError {
     AppError::new("backendFailure", detail.to_string())
 }
@@ -556,6 +557,7 @@ pub(crate) fn enumerate_system_fonts() -> Result<Vec<SystemFontInfo>, AppError> 
 }
 
 /// Enumerate installed system fonts with localized names and CJK/Latin glyph coverage.
+#[cfg(feature = "webview")]
 #[tauri::command]
 pub(crate) async fn list_system_fonts() -> Result<Vec<SystemFontInfo>, AppError> {
     tauri::async_runtime::spawn_blocking(enumerate_system_fonts)

@@ -35,7 +35,7 @@ const results = {
 };
 for (const [ordinal, ratio] of config.ratios.split(',').map(Number).entries()) {
   const port = 19427 + ordinal;
-  const child = spawn(resolve(config.exe), [], {
+  const child = spawn(resolve(config.exe), ['--webview'], {
     windowsHide: true,
     env: {
       ...process.env,

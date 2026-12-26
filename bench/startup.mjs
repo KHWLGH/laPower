@@ -12,8 +12,11 @@
  *
  *   node bench/startup.mjs                 # debug build (writes the timing file)
  *   node bench/startup.mjs --exe path ...  # any build that writes the file
+ *   node bench/startup.mjs --webview       # legacy host only (including paired CSS measurements)
+ *   node bench/startup.mjs --webview-b    # alternate GPUI / legacy host in a --features webview build
  *
  * Segments, all in ms from process start (the Rust `record_process_start()` anchor):
+ *   nativeFrameReady          GPUI's next frame callback after initial window creation.
  *   contextMs                 process start -> webview context existed (performance.timeOrigin).
  *                             Everything the page cannot see: embed unpack, webview create,
  *                             navigation start.
@@ -55,6 +58,8 @@ function hostProbeMs() {
 }
 
 function configDir() {
+  if (process.env.LAPOWER_BOOT_REPORT_DIR) return resolve(process.env.LAPOWER_BOOT_REPORT_DIR);
+  if (process.env.LAPOWER_PROFILE_DIR) return resolve(process.env.LAPOWER_PROFILE_DIR);
   if (process.platform === 'win32')
     return join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), IDENTIFIER);
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', IDENTIFIER);
@@ -97,6 +102,7 @@ async function collect(path, timeoutMs) {
     try {
       const text = await readFile(path, 'utf8');
       const parsed = JSON.parse(text);
+      if (parsed.stagesMs?.nativeFrameReady != null) return await settle(text);
       // The flush that fires on the first rAF after DOMContentLoaded has no paint entry yet, and
       // `boot-timing.json` is only rewritten when a later mark or paint arrives. Measured: 1 of 5
       // runs had a paint value before the observer existed, so the published firstPaint row was the
@@ -113,9 +119,10 @@ async function collect(path, timeoutMs) {
   return last;
 }
 
-async function oneRun(exe, file, timeoutMs) {
+async function oneRun(exe, file, timeoutMs, webview, env) {
   await rm(file, { force: true });
-  const child = spawn(exe, [], { detached: false, stdio: 'ignore', windowsHide: true });
+  // SW_HIDE also hides the GPUI window on Windows, suppressing its first vsync.
+  const child = spawn(exe, webview ? ['--webview'] : [], { detached: false, stdio: 'ignore', env });
   const report = await collect(file, timeoutMs);
   child.kill();
   // Give the app a moment to run its shutdown path so the next launch is not fighting a lock.
@@ -174,12 +181,23 @@ async function main() {
     // batch and compare each pair. Order also flips per pair, so neither arm owns the "first launch
     // of the pair" position.
     exeB: '',
+    webview: false,
+    webviewB: false,
     timeout: 15000,
     output: 'bench/results/startup.json',
   });
+  if (config.webview && config.webviewB) throw new Error('Choose either --webview or --webview-b');
+  if (config.webviewB && !config.exeB) config.exeB = config.exe;
   const dir = configDir();
   const file = join(dir, 'boot-timing.json');
-  if (!existsSync(config.exe)) throw new Error(`找不到 ${config.exe}；先 cargo build（debug 才会写 boot-timing.json）`);
+  const env = { ...process.env, LAPOWER_BOOT_REPORT_DIR: dir };
+  // The legacy store always reads the system profile. Pair the native host
+  // against the same saved page, locale, fonts and appearance.
+  if (config.webviewB) delete env.LAPOWER_PROFILE_DIR;
+  if (!existsSync(config.exe)) {
+    const features = config.webview || config.webviewB ? ' --features webview' : '';
+    throw new Error(`找不到 ${config.exe}。请先执行 npm run build 和 npm run cargo -- build -p lapower${features}`);
+  }
   if (config.exeB && !existsSync(config.exeB)) throw new Error(`找不到 --exe-b ${config.exeB}`);
   if (config.exeB && config.runs % 2) throw new Error('配对比照需要偶数次 --runs（每对 a、b 各一次）');
   if (!existsSync(dir)) console.error(`配置目录还不存在（${dir}）；第一次启动后会生成`);
@@ -197,7 +215,7 @@ async function main() {
     limitations: [
       'debug build only: release sets windows_subsystem="windows" and gates the timing write off',
       'first run is reported but excluded from quantiles (cold FS / DWM / font caches)',
-      'window is created visible today, so setup stages land after first paint by design',
+      'nativeFrameReady and Chromium paint entries have different endpoints. appReady measures initialization.',
       'defender / installer scanning and laptop thermal state move every number here',
       'absolute ms are host-scaled: read them next to hostProbeMs (32MiB sha256), which is measured per run',
     ],
@@ -221,7 +239,11 @@ async function main() {
     for (let i = 0; i < config.runs; i++) plan.push({ arm: null, pair: i, pos: 0 });
   }
   for (const { arm, pair, pos } of plan) {
-    const report = await oneRun(arm ? arm.exe : config.exe, file, config.timeout);
+    const webview = config.webview || (config.webviewB && arm?.name === 'b');
+    const report = await oneRun(arm ? arm.exe : config.exe, file, config.timeout, webview, env);
+    if (config.webviewB && (webview ? report?.web?.marks?.appReady : report?.stagesMs?.appReady) == null)
+      throw new Error(`Missing appReady from ${webview ? 'WebView' : 'GPUI'} in pair ${pair}`);
+    if (webview && report && !report.web) throw new Error('Build the WebView host with --features webview');
     // Sampled after the launch, so it describes the host state the launch just ran in without
     // stealing CPU from the thing being measured.
     const probeMs = hostProbeMs();

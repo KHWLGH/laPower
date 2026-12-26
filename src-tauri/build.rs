@@ -44,6 +44,37 @@ fn scan(dir: &Path) -> Option<(SystemTime, Vec<PathBuf>)> {
     Some((newest?, files))
 }
 
+// Some recent Cargo versions add the package name before the fingerprint
+// in OUT_DIR. tauri-build's GNU loader lookup assumes the older layout.
+#[cfg(all(windows, target_env = "gnu", feature = "webview"))]
+fn prepare_webview_loader(out: &Path) -> std::io::Result<()> {
+    let Some(build) = out.ancestors().nth(3).filter(|p| p.ends_with("build")) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(build.join("build"))?;
+    let architecture = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86_64") => "x64",
+        Ok("x86") => "x86",
+        Ok("aarch64") => "arm64",
+        _ => return Ok(()),
+    };
+    let mut loaders = Vec::new();
+    for entry in std::fs::read_dir(build.join("webview2-com-sys"))? {
+        let path = entry?
+            .path()
+            .join("out")
+            .join(architecture)
+            .join("WebView2Loader.dll");
+        if path.is_file() {
+            loaders.push((path.metadata()?.modified()?, path));
+        }
+    }
+    if let Some((_, loader)) = loaders.into_iter().max() {
+        std::fs::copy(loader, build.parent().unwrap().join("WebView2Loader.dll"))?;
+    }
+    Ok(())
+}
+
 fn main() {
     // Windows resource compilation must run again when an icon is replaced.
     println!("cargo:rerun-if-changed=icons");
@@ -74,5 +105,53 @@ fn main() {
         _ => {}
     }
 
-    tauri_build::build()
+    // Both desktops use the same four dictionaries. Node runs at build time only.
+    let dictionary = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            "import {dictionaries} from '../src/i18n.js'; \
+             import {defaultSettings, defaultAutoPauseSettings} from '../src/state.js'; \
+             const defaults = {...defaultSettings, autoPause:defaultAutoPauseSettings}; \
+             process.stdout.write(JSON.stringify({dictionaries, defaults}));",
+        ])
+        .output()
+        .expect("Node.js is required to build the native language catalog");
+    assert!(
+        dictionary.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dictionary.stderr)
+    );
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("i18n.json"), dictionary.stdout).unwrap();
+    let mut icons = Vec::new();
+    for item in std::fs::read_dir(src.join("assets/fluent-icons")).unwrap() {
+        let path = item.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "svg") {
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            icons.push(format!(
+                "({name:?}, include_bytes!({:?}) as &[u8]),",
+                path.canonicalize().unwrap()
+            ));
+        }
+    }
+    icons.sort();
+    std::fs::write(out.join("icons.rs"), format!("&[{}]", icons.join("\n"))).unwrap();
+    #[cfg(all(windows, target_env = "gnu", feature = "webview"))]
+    prepare_webview_loader(&out).expect("locate the WebView2 loader");
+    #[cfg(feature = "webview")]
+    // GPUI already embeds the process DPI and common-controls manifest.
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest()),
+    )
+    .expect("build WebView resources");
+    #[cfg(all(windows, not(feature = "webview")))]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        tauri_winres::WindowsResource::new()
+            .set_icon("icons/icon.ico")
+            .set("ProductName", "laPower")
+            .compile()
+            .expect("compile laPower icon and version resources");
+    }
 }
