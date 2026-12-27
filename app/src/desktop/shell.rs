@@ -92,22 +92,58 @@ fn binding(key: &Keystroke) -> Option<String> {
     Some(text)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct TipTheme {
+    bg: Hsla,
+    border: Hsla,
+    ink: Hsla,
+}
+
+impl Global for TipTheme {}
+
+pub(super) fn sync_tip_theme(s: Skin, cx: &mut App) {
+    let next = TipTheme {
+        bg: s.raised,
+        border: s.line_strong,
+        ink: s.ink,
+    };
+    if cx.try_global::<TipTheme>().is_some_and(|cur| *cur == next) {
+        return;
+    }
+    cx.set_global(next);
+}
+
 struct Tip(String);
 
 impl Render for Tip {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let unit = window.rem_size() / 16.;
+        let theme = cx.try_global::<TipTheme>().copied().unwrap_or_else(|| {
+            let dark = matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            );
+            TipTheme {
+                bg: rgb(if dark { 0x2c2c31 } else { 0xffffff }).into(),
+                border: if dark {
+                    hsla(0., 0., 1., 0.14)
+                } else {
+                    hsla(0., 0., 0., 0.14)
+                },
+                ink: rgb(if dark { 0xececef } else { 0x18181b }).into(),
+            }
+        });
         div()
-            .text_size(unit * 12.)
-            .line_height(relative(1.4))
-            .text_color(rgb(0xffffff))
-            .px(unit * 9.)
-            .py(unit * 6.)
-            .max_w((unit * 350.).min(window.viewport_size().width - unit * 24.))
-            .bg(rgb(0x1a2440))
+            .text_size(unit * 11.5)
+            .line_height(relative(1.38))
+            .text_color(theme.ink)
+            .px(unit * 8.)
+            .py(unit * 5.)
+            .max_w((unit * 340.).min(window.viewport_size().width - unit * 24.))
+            .bg(theme.bg)
             .border_1()
-            .border_color(rgb(0x394560))
-            .rounded(unit * 6.)
+            .border_color(theme.border)
+            .rounded(unit * 5.)
             .shadow_md()
             .child(self.0.clone())
     }
@@ -169,7 +205,7 @@ impl Desktop {
         let connected = self.connection.connected();
         let available = !connected && !self.connection.busy && !self.connection.scanning;
         let expanded = self.menu.as_ref().is_some_and(|m| m.id == "device-menu");
-        let status = if connected { s.good } else { s.faint };
+        let status = if connected { s.live } else { s.faint };
         let device = self
             .connection
             .device()
@@ -182,68 +218,62 @@ impl Desktop {
                 }
             });
         let pages = [
-            (Page::Monitor, "monitor", "heart-pulse"),
+            (Page::Monitor, "monitor", "wave"),
             (Page::Pd, "pdAnalysis", "flash"),
             (Page::Protocol, "protocolControl", "options"),
         ];
         let mut bar = row()
             .flex_none()
-            .h(s.p(50.))
+            .h(s.p(38.))
             .w_full()
-            .bg(s.raised)
+            .bg(s.chrome)
             .border_b_1()
-            .border_color(s.grid)
+            .border_color(s.line)
             .pl(s.p(if cfg!(target_os = "macos") {
-                82.
+                78.
             } else if mini {
                 4.
             } else {
-                12.
+                10.
             }))
-            .gap(s.p(if mini { 1. } else { 3. }))
-            .when(self.size.width >= 1080., |bar| {
-                bar.child(
-                    row()
-                        .gap(s.p(7.))
-                        .mr(s.p(12.))
-                        .flex_none()
-                        .child(img(APP_ICON.clone()).size(s.p(25.)))
-                        .child(
-                            div()
-                                .text_size(s.p(17.))
-                                .font_weight(FontWeight::BOLD)
-                                .child("laPower"),
-                        ),
-                )
-            });
+            .gap(s.p(if mini { 1. } else { 2. }));
         for (page, key, icon) in pages {
             let selected = self.page == page;
+            let active_bg = if s.dark { s.surface } else { s.raised };
             bar = bar.child(
                 row()
                     .id(key)
                     .flex_none()
-                    .gap(s.p(7.))
-                    .px(s.p(if compact { 8. } else { 13. }))
-                    .h(s.p(33.))
+                    .gap(s.p(6.))
+                    .px(s.p(if compact { 8. } else { 10. }))
+                    .h(s.p(26.))
+                    .rounded(s.p(5.))
+                    .border_1()
+                    .border_color(if selected {
+                        s.line
+                    } else {
+                        transparent_black()
+                    })
                     .cursor_pointer()
                     .focusable()
                     .tab_stop(true)
-                    .rounded(s.p(8.))
                     .font_weight(if selected {
-                        FontWeight::SEMIBOLD
-                    } else {
                         FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
                     })
-                    .text_size(s.p(13.5))
-                    .text_color(if selected { s.hot } else { s.muted })
-                    .when(selected, |b| b.bg(s.tint))
+                    .text_size(s.p(12.5))
+                    .text_color(if selected { s.ink } else { s.muted })
+                    .when(selected, |b| {
+                        b.bg(active_bg).when(!s.dark, |b| b.shadow_sm())
+                    })
                     .when(!selected, |b| {
-                        b.hover(move |b| b.bg(s.hover).text_color(s.text))
+                        b.hover(move |b| b.bg(s.hover.opacity(0.75)).text_color(s.ink))
                     })
-                    .focus_visible(move |b| b.bg(s.tint).text_color(s.hot))
+                    .focus_visible(move |b| b.border_color(s.hot))
                     .child(
-                        s.icon(icon, 18.)
-                            .text_color(if selected { s.hot } else { s.muted }),
+                        s.icon(icon, 14.5)
+                            .text_color(if selected { s.ink } else { s.muted }),
                     )
                     .when(!compact || (selected && !mini), |b| b.child(self.t(key)))
                     .tooltip(tip(self.t(key)))
@@ -253,7 +283,7 @@ impl Desktop {
         bar = bar
             .child(
                 spacer()
-                    .min_w(s.p(if mini { 6. } else { 26. }))
+                    .min_w(s.p(if mini { 6. } else { 20. }))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag)
                     .when(!cfg!(windows), |b| {
@@ -277,14 +307,15 @@ impl Desktop {
                 row()
                     .id("device-menu")
                     .min_w_0()
-                    .max_w(s.p(if compact { 168. } else { 275. }))
-                    .gap(s.p(8.))
-                    .px(s.p(11.))
-                    .h(s.p(32.))
-                    .rounded(s.p(7.))
-                    .bg(s.panel)
+                    .max_w(s.p(if compact { 164. } else { 260. }))
+                    .gap(s.p(7.))
+                    .px(s.p(9.))
+                    .h(s.p(26.))
+                    .rounded(s.p(5.))
+                    .bg(s.surface)
                     .border_1()
                     .border_color(if expanded { s.hot } else { s.line })
+                    .text_size(s.p(12.))
                     .tooltip(tip(if connected {
                         device.clone()
                     } else {
@@ -295,7 +326,7 @@ impl Desktop {
                             .focusable()
                             .tab_stop(true)
                             .focus_visible(move |b| b.border_color(s.hot))
-                            .hover(move |b| b.bg(s.hover).border_color(s.faint))
+                            .hover(move |b| b.bg(s.hover).border_color(s.line_strong))
                             .on_popup(cx, Self::device_menu)
                     })
                     .child(s.dot(status))
@@ -303,7 +334,7 @@ impl Desktop {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_color(if connected { s.text } else { s.muted })
+                            .text_color(if connected { s.ink } else { s.muted })
                             .child(device),
                     )
                     .when(!connected, |b| b.child(s.chevron(expanded))),
@@ -315,11 +346,13 @@ impl Desktop {
                     "",
                     enabled(available, Kind::Flat),
                 )
+                .h(s.p(26.))
                 .tooltip(tip(self.t("refreshDevices")))
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_devices(cx))),
             )
             .child(
                 s.button("device-info", "info", "", Kind::Flat)
+                    .h(s.p(26.))
                     .tooltip(tip(self.t("deviceInfo")))
                     .flyout(Panel::Info, cx),
             )
@@ -340,13 +373,11 @@ impl Desktop {
                     },
                     enabled(
                         !self.connection.busy && !self.connection.scanning,
-                        if connected {
-                            Kind::Plain
-                        } else {
-                            Kind::Primary
-                        },
+                        if connected { Kind::Flat } else { Kind::Primary },
                     ),
                 )
+                .h(s.p(26.))
+                .when(connected, |b| b.text_color(s.muted))
                 .tooltip(tip(self.t(if connected {
                     "disconnectDevice"
                 } else {
@@ -355,21 +386,21 @@ impl Desktop {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_connection(cx))),
             )
             .child(
-                s.button(
-                    "settings",
-                    "settings",
-                    "",
-                    active(self.page == Page::Settings),
-                )
-                .tooltip(tip(self.t("settings")))
-                .on_click(cx.listener(|this, _, w, cx| {
-                    let next = if this.page == Page::Settings {
-                        this.previous
-                    } else {
-                        Page::Settings
-                    };
-                    this.navigate(next, w, cx);
-                })),
+                s.button("settings", "settings", "", Kind::Flat)
+                    .h(s.p(26.))
+                    .when(self.page == Page::Settings, |b| {
+                        b.bg(if s.dark { s.surface } else { s.hover })
+                            .text_color(s.ink)
+                    })
+                    .tooltip(tip(self.t("settings")))
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        let next = if this.page == Page::Settings {
+                            this.previous
+                        } else {
+                            Page::Settings
+                        };
+                        this.navigate(next, w, cx);
+                    })),
             );
         let client_controls = cfg!(target_os = "linux")
             && matches!(window.window_decorations(), Decorations::Client { .. });
@@ -400,7 +431,7 @@ impl Desktop {
                         .flex_none()
                         .justify_center()
                         .h_full()
-                        .w(s.p(if mini { 26. } else { 42. }))
+                        .w(s.p(if mini { 26. } else { 38. }))
                         .window_control_area(kind)
                         .when(client_controls, |b| {
                             b.on_click(cx.listener(move |this, _, w, cx| match kind {
@@ -418,7 +449,7 @@ impl Desktop {
                                 b.bg(s.hover)
                             }
                         })
-                        .child(s.icon(icon, 16.)),
+                        .child(s.icon(icon, 14.)),
                 );
             }
         }
@@ -443,20 +474,22 @@ impl Desktop {
             "disconnected"
         };
         let color = if self.recording {
-            s.danger
+            s.rec
         } else if self.connection.connected() {
-            s.good
+            s.live
         } else {
             s.muted
         };
+        let state_label = self.t(state).trim_end_matches(['.', '…']).to_owned();
         let connected = self.connection.connected();
         let toggle = row()
             .id("status-record")
             .flex_none()
             .h_full()
-            .px(s.p(5.))
-            .gap(s.p(7.))
+            .px(s.p(6.))
+            .gap(s.p(6.))
             .text_color(color)
+            .font_weight(FontWeight::MEDIUM)
             .when(connected && !self.connection.busy, |b| {
                 b.cursor_pointer()
                     .hover(move |b| b.bg(s.hover))
@@ -467,24 +500,18 @@ impl Desktop {
             } else {
                 "pleaseConnect"
             })))
-            .when(connected, |b| {
-                b.child(
-                    s.icon(if self.recording { "pause" } else { "play" }, 15.)
-                        .text_color(color),
-                )
-            })
-            .when(!connected, |b| b.child(s.dot(color)))
-            .child(self.t(state));
+            .child(s.dot(color))
+            .child(state_label);
         let mut bar = row()
-            .h(s.p(32.))
+            .h(s.p(24.))
             .flex_none()
             .w_full()
-            .gap(s.p(10.))
-            .px(s.p(14.))
-            .bg(s.raised)
+            .gap(s.p(8.))
+            .px(s.p(10.))
+            .bg(s.chrome)
             .border_t_1()
             .border_color(s.line)
-            .text_size(s.p(12.))
+            .text_size(s.p(11.5))
             .whitespace_nowrap()
             .overflow_hidden()
             .child(toggle)
@@ -501,24 +528,34 @@ impl Desktop {
         ] {
             if self.size.width > width {
                 bar = bar
-                    .child(s.label(self.t(label)))
-                    .child(div().font_family(self.mono()).child(text));
+                    .child(s.label(self.t(label)).text_size(s.p(11.5)))
+                    .child(
+                        div()
+                            .font_family(self.mono())
+                            .font_features(tabular_features())
+                            .text_color(s.ink)
+                            .child(text),
+                    );
                 if label != "remaining" {
-                    bar = bar.child(s.rule());
+                    bar = bar.child(div().flex_none().w(px(1.)).h(s.p(12.)).bg(s.line));
                 }
             }
         }
         bar.child(
             div()
-                .w(s.p(61.))
-                .h(s.p(4.))
-                .rounded(s.p(1.))
-                .bg(s.line)
+                .w(s.p(56.))
+                .h(s.p(5.))
+                .rounded(s.p(3.))
+                .overflow_hidden()
+                .bg(s.bg)
+                .border_1()
+                .border_color(s.line)
                 .child(
                     div()
                         .h_full()
                         .w(relative(pct as f32 / 100.))
-                        .bg(if pct <= 10 { s.danger } else { s.good }),
+                        .rounded(s.p(2.))
+                        .bg(if pct <= 10 { s.danger } else { s.ok }),
                 ),
         )
     }
@@ -623,23 +660,23 @@ impl Desktop {
         row()
             .id("toast")
             .absolute()
-            .right(s.p(14.))
-            .bottom(s.p(39.))
-            .max_w(s.p(self.size.width.min(490.) - 32.))
+            .right(s.p(12.))
+            .bottom(s.p(32.))
+            .max_w(s.p(self.size.width.min(460.) - 28.))
             .bg(s.raised)
-            .rounded(s.p(10.))
+            .rounded(s.p(7.))
             .border_1()
-            .border_color(s.line)
-            .border_l_2()
-            .pl(s.p(14.))
-            .pr(s.p(10.))
-            .py(s.p(12.))
-            .gap(s.p(9.))
+            .border_color(s.line_strong)
+            .px(s.p(11.))
+            .py(s.p(9.))
+            .gap(s.p(8.))
+            .text_size(s.p(12.5))
+            .text_color(s.ink)
             .shadow_md()
             .occlude()
-            .child(s.icon("info", 18.).text_color(s.hot))
+            .child(s.icon("info", 15.).text_color(s.hot))
             .child(div().min_w_0().child(message))
-            .child(s.icon("dismiss", 15.))
+            .child(s.icon("dismiss", 14.))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.notification = None;

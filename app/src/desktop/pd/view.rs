@@ -21,7 +21,7 @@ fn bus(event: &PdEvent) -> String {
         .ibus
         .filter(|v| v.is_finite())
         .map(|i| format!("{i:.3}A"));
-    [v, i].into_iter().flatten().collect::<Vec<_>>().join("/")
+    [v, i].into_iter().flatten().collect::<Vec<_>>().join(" / ")
 }
 
 fn bits(text: &str) -> String {
@@ -36,6 +36,20 @@ fn bits(text: &str) -> String {
     text.into()
 }
 
+fn bit_range(node: &Value) -> String {
+    node["bit_loc"]
+        .as_array()
+        .filter(|v| v.len() == 2)
+        .map(|v| {
+            if v[0] == v[1] {
+                format!("[{}]", v[0])
+            } else {
+                format!("[{}:{}]", v[0], v[1])
+            }
+        })
+        .unwrap_or_default()
+}
+
 fn wire_bytes(report: &[u8]) -> &[u8] {
     if let [0xfe, count, _, payload @ ..] = report {
         return &payload[..usize::from(count.saturating_sub(1)).min(payload.len())];
@@ -43,85 +57,243 @@ fn wire_bytes(report: &[u8]) -> &[u8] {
     report
 }
 
-fn table(node: &Value, s: Skin, depth: usize, mono: &SharedString) -> Div {
-    let mut group = col().gap(s.p(6.)).flex_none().mb(s.p(8.));
+fn direction_color(direction: &str, s: Skin) -> Hsla {
+    if direction.contains("Plug") || direction == "CBL" {
+        s.warn
+    } else if direction.contains('←') || direction == "SNK" {
+        s.colors[1]
+    } else if direction.contains('→') || direction == "SRC" {
+        s.hot
+    } else {
+        s.muted
+    }
+}
+
+fn msg_style(kind: &str, s: Skin) -> (Hsla, bool) {
+    match kind {
+        "Reject" | "Wait" | "Soft Reset" | "Hard Reset" => (s.danger, true),
+        "Request" | "EPR Request" | "PR Swap" | "DR Swap" | "VCONN Swap" => (s.hot, true),
+        "Accept" | "PS RDY" => (s.ok, false),
+        "Source Cap" | "EPR Src Cap" | "Src Cap Ext" => (s.colors[0], false),
+        "GoodCRC" => (s.faint, false),
+        _ => (s.ink, false),
+    }
+}
+
+fn leaf_row(
+    id: (&'static str, usize),
+    entry: &Value,
+    s: Skin,
+    mono: &SharedString,
+    value: String,
+    compact_grid: bool,
+) -> Stateful<Div> {
+    let heading = entry["field"].as_str().unwrap_or_default().to_owned();
+    let raw = bits(
+        entry["raw"]
+            .as_str()
+            .filter(|v| v.len() <= 64)
+            .unwrap_or(""),
+    );
+    let loc = bit_range(entry);
+    let show_raw = !raw.is_empty() && raw != value && raw.len() <= 18;
+    let tip_text = match (loc.is_empty(), raw.is_empty()) {
+        (false, false) => format!("{heading}  {loc}  {raw}"),
+        (false, true) => format!("{heading}  {loc}"),
+        (true, false) => format!("{heading}  {raw}"),
+        (true, true) => format!("{heading}: {value}"),
+    };
+    row()
+        .id(id)
+        .flex_none()
+        .min_w_0()
+        .h(s.p(23.))
+        .px(s.p(4.))
+        .gap(s.p(8.))
+        .border_b_1()
+        .border_color(s.grid)
+        .when(compact_grid, |b| b.flex_1())
+        .tooltip(tip(tip_text))
+        .hover(move |b| b.bg(s.hover.opacity(0.45)))
+        .when(!loc.is_empty(), |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .w(s.p(46.))
+                    .font_family(mono.clone())
+                    .font_features(tabular_features())
+                    .text_size(s.p(10.5))
+                    .text_color(s.faint)
+                    .child(loc),
+            )
+        })
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_size(s.p(11.5))
+                .text_color(s.muted)
+                .child(heading),
+        )
+        .child(
+            div()
+                .flex_none()
+                .max_w(s.p(240.))
+                .truncate()
+                .font_family(mono.clone())
+                .font_features(tabular_features())
+                .text_size(s.p(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(s.ink)
+                .child(value),
+        )
+        .when(show_raw, |b| {
+            b.child(
+                div()
+                    .flex_none()
+                    .font_family(mono.clone())
+                    .font_features(tabular_features())
+                    .text_size(s.p(10.5))
+                    .text_color(s.faint)
+                    .child(raw),
+            )
+        })
+}
+
+/// Calm hierarchical tree / key-value inspector (Blender / macOS Inspector style).
+fn inspector(
+    node: &Value,
+    s: Skin,
+    depth: usize,
+    mono: &SharedString,
+    two_col: bool,
+    seed: usize,
+) -> Div {
+    let mut group = col().flex_none().w_full();
     let name = node["field"].as_str().unwrap_or("");
     let quick = node["quick_pdo"]
         .as_str()
         .or_else(|| node["quick_rdo"].as_str())
         .unwrap_or("");
-    let raw = bits(node["raw"].as_str().filter(|s| s.len() <= 64).unwrap_or(""));
+    let raw = bits(node["raw"].as_str().filter(|v| v.len() <= 64).unwrap_or(""));
+    let loc = bit_range(node);
     if depth > 0 {
         group = group.child(
             row()
-                .gap(s.p(11.))
+                .flex_none()
+                .h(s.p(if depth == 1 { 26. } else { 24. }))
+                .px(s.p(4.))
+                .gap(s.p(8.))
+                .when(depth == 1, |b| {
+                    b.mt(s.p(8.)).pt(s.p(4.)).border_t_1().border_color(s.grid)
+                })
+                .when(depth > 1, |b| b.mt(s.p(4.)))
                 .child(
                     div()
+                        .text_size(s.p(if depth == 1 { 11. } else { 11.5 }))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if depth == 1 { s.muted } else { s.ink })
                         .child(name.to_owned()),
                 )
-                .child(div().text_color(s.good).child(quick.to_owned()))
-                .child(s.label(raw)),
+                .when(!quick.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .font_family(mono.clone())
+                            .font_features(tabular_features())
+                            .text_size(s.p(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(s.ok)
+                            .child(quick.to_owned()),
+                    )
+                })
+                .child(spacer())
+                .when(!loc.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .flex_none()
+                            .font_family(mono.clone())
+                            .font_features(tabular_features())
+                            .text_size(s.p(10.5))
+                            .text_color(s.faint)
+                            .child(loc),
+                    )
+                })
+                .when(!raw.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .flex_none()
+                            .font_family(mono.clone())
+                            .font_features(tabular_features())
+                            .text_size(s.p(10.5))
+                            .text_color(s.muted)
+                            .child(raw),
+                    )
+                }),
         );
     }
     let Some(children) = node["value"].as_array() else {
-        return group.child(leaf(&node["value"]));
-    };
-    let mut cells = row().flex_wrap().gap(s.p(5.));
-    let mut nested = Vec::new();
-    let mut fields = 0;
-    for (index, entry) in children.iter().enumerate() {
-        let heading = entry["field"].as_str().unwrap_or_default();
-        let value = if entry["value"].is_array() {
-            nested.push(entry);
-            if entry["raw"].as_str().is_some_and(|s| s.len() > 64) {
-                continue;
-            }
-            bits(entry["raw"].as_str().unwrap_or(""))
-        } else {
-            leaf(&entry["value"])
-        };
-        let raw = bits(entry["raw"].as_str().unwrap_or(""));
-        let loc = entry["bit_loc"]
-            .as_array()
-            .filter(|v| v.len() == 2)
-            .map(|v| format!("{}:{}", v[0], v[1]))
-            .unwrap_or_default();
-        fields += 1;
-        cells = cells.child(
-            col()
-                .id(("pd-field", index))
-                .flex_none()
+        return group.child(
+            div()
+                .px(s.p(8.))
+                .py(s.p(4.))
                 .font_family(mono.clone())
-                .border_1()
-                .border_color(s.line)
-                .rounded(s.p(6.))
-                .overflow_hidden()
-                .max_w(s.p(420.))
-                .tooltip(tip(format!("{loc}   {raw}")))
-                .child(
-                    div()
-                        .bg(s.colors[depth % 4].opacity(0.11))
-                        .text_color(s.colors[depth % 4])
-                        .px(s.p(8.))
-                        .py(s.p(4.))
-                        .child(heading.to_owned()),
-                )
-                .child(div().px(s.p(8.)).py(s.p(5.)).child(value)),
+                .font_features(tabular_features())
+                .text_size(s.p(11.5))
+                .text_color(s.ink)
+                .child(leaf(&node["value"])),
+        );
+    };
+    let mut leaves: Vec<(usize, &Value, String)> = Vec::new();
+    let mut nested: Vec<(usize, &Value)> = Vec::new();
+    for (index, entry) in children.iter().enumerate() {
+        if entry["value"].is_array() {
+            nested.push((index, entry));
+        } else {
+            leaves.push((index, entry, leaf(&entry["value"])));
+        }
+    }
+    let mut body = col().flex_none().w_full().when(depth > 0, |b| {
+        b.ml(s.p(6.)).pl(s.p(8.)).border_l_1().border_color(s.grid)
+    });
+    if !leaves.is_empty() {
+        if two_col {
+            for pair in leaves.chunks(2) {
+                let mut r = row().w_full().flex_none().gap(s.p(24.));
+                for &(idx, entry, ref val) in pair {
+                    let key = seed.wrapping_mul(67).wrapping_add(idx);
+                    r = r.child(leaf_row(
+                        ("pd-field", key),
+                        entry,
+                        s,
+                        mono,
+                        val.clone(),
+                        true,
+                    ));
+                }
+                if pair.len() == 1 {
+                    r = r.child(div().flex_1().min_w_0());
+                }
+                body = body.child(r);
+            }
+        } else {
+            for (idx, entry, val) in leaves {
+                let key = seed.wrapping_mul(67).wrapping_add(idx);
+                body = body.child(leaf_row(("pd-field", key), entry, s, mono, val, false));
+            }
+        }
+    }
+    for (idx, child) in nested {
+        let next_seed = seed.wrapping_mul(31).wrapping_add(idx + 1);
+        body = body.child(
+            div()
+                .id(("pd-object", next_seed))
+                .flex_none()
+                .w_full()
+                .child(inspector(child, s, depth + 1, mono, two_col, next_seed)),
         );
     }
-    if fields > 0 {
-        group = group.child(cells);
-    }
-    for (index, child) in nested.into_iter().enumerate() {
-        group = group.child(div().id(("pd-object", index)).flex_none().child(table(
-            child,
-            s,
-            depth + 1,
-            mono,
-        )));
-    }
-    group
+    group.child(body)
 }
 
 impl Desktop {
@@ -130,12 +302,49 @@ impl Desktop {
         let follow = self.prefs.flag("pdFollowRecording");
         let hide = self.pd.hide_crc;
         let auto = self.pd.autoscroll;
+        if stacked {
+            return col()
+                .items_start()
+                .gap(s.p(10.))
+                .child(
+                    s.toggle("crc", self.t("hideGoodCrc"), hide)
+                        .tooltip(tip(self.t("goodCrcHint")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pd.hide_crc = !hide;
+                            this.filter_pd(this.pd.filter.clone(), cx);
+                        })),
+                )
+                .child(
+                    s.toggle("auto", self.t("autoscroll"), auto)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pd.autoscroll = !auto;
+                            if !auto && !this.pd.visible.is_empty() {
+                                this.pd.scroll.scroll_to_item(
+                                    this.pd.visible.len() - 1,
+                                    ScrollStrategy::Bottom,
+                                );
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    s.toggle("follow", self.t("followRecording"), follow)
+                        .tooltip(tip(self.t("followRecordingHelp")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.connection.busy || this.pd.loading {
+                                return;
+                            }
+                            this.set("pdFollowRecording", !follow, cx);
+                            this.pd.resume();
+                            this.sync_pd_capture();
+                        })),
+                );
+        }
         row()
-            .gap(s.p(12.))
-            .when(stacked, |b| b.flex_col().items_start())
-            .when(!stacked, |b| b.ml(s.p(6.)).flex_none())
+            .flex_none()
+            .gap(s.p(2.))
             .child(
-                s.toggle("crc", self.t("hideGoodCrc"), hide)
+                s.toggle_chip("crc", "", self.t("hideGoodCrc"), hide)
                     .tooltip(tip(self.t("goodCrcHint")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pd.hide_crc = !hide;
@@ -143,7 +352,7 @@ impl Desktop {
                     })),
             )
             .child(
-                s.toggle("auto", self.t("autoscroll"), auto)
+                s.toggle_chip("auto", "", self.t("autoscroll"), auto)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pd.autoscroll = !auto;
                         if !auto && !this.pd.visible.is_empty() {
@@ -155,7 +364,7 @@ impl Desktop {
                     })),
             )
             .child(
-                s.toggle("follow", self.t("followRecording"), follow)
+                s.toggle_chip("follow", "", self.t("followRecording"), follow)
                     .tooltip(tip(self.t("followRecordingHelp")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.connection.busy || this.pd.loading {
@@ -174,15 +383,17 @@ impl Desktop {
         let paused = self.pd.frozen.is_some();
         let compact = self.size.width
             < if self.prefs.locale == "en" {
-                1250.
+                1220.
             } else {
-                1100.
+                1080.
             };
         let mini = self.size.width
             < if self.prefs.locale == "ja" {
-                950.
+                960.
+            } else if self.prefs.locale == "en" {
+                920.
             } else {
-                890.
+                860.
             };
         let tiny = self.size.width < 540.;
         let record = if follow {
@@ -255,7 +466,8 @@ impl Desktop {
                 .when(import, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.pick_import(true, cx)))
                 }),
-            );
+            )
+            .when(!tiny, |b| b.child(s.rule()));
         bar = bar
             .child(self.field(
                 "pdFilter",
@@ -266,14 +478,15 @@ impl Desktop {
                     "pdFilter"
                 }),
                 if tiny {
-                    107.
+                    104.
                 } else if compact {
-                    133.
+                    130.
                 } else {
-                    185.
+                    172.
                 },
                 cx,
             ))
+            .when(!tiny, |b| b.child(s.rule()))
             .when(!mini, |b| b.child(self.pd_options(false, cx)))
             .when(mini, |b| {
                 b.child(
@@ -284,7 +497,7 @@ impl Desktop {
                         active(self.panel == Some(Panel::PdOptions)),
                     )
                     .gap(s.p(3.))
-                    .px(s.p(5.))
+                    .px(s.p(6.))
                     .child(s.chevron(self.panel == Some(Panel::PdOptions)))
                     .tooltip(tip(self.t("display")))
                     .flyout(Panel::PdOptions, cx),
@@ -308,7 +521,8 @@ impl Desktop {
                     "pdSplitSide"
                 })))
                 .on_click(cx.listener(move |this, _, _, cx| this.set("pdSplitSide", !split, cx))),
-            );
+            )
+            .when(!tiny, |b| b.child(s.rule()));
         let counter = if let Some((_, count)) = self.pd.frozen {
             self.t("pdBuffered")
                 .replace("{count}", &(self.pd.count() - count).to_string())
@@ -317,8 +531,10 @@ impl Desktop {
                 .replace("{count}", &self.pd.count().to_string())
         };
         bar.child(
-            s.label(counter.clone())
+            self.num(counter.clone())
                 .id("pd-counter")
+                .text_size(s.p(11.5))
+                .text_color(s.muted)
                 .tooltip(tip(counter))
                 .min_w_0()
                 .truncate(),
@@ -328,36 +544,35 @@ impl Desktop {
     fn pd_columns(&self, entry: Option<(usize, &PdEvent)>) -> Div {
         let s = self.skin;
         let wall = self.prefs.flag("useSystemTime");
-        let inner = self.size.width - self.pd_gutter() * 2.;
         let width = if self.side_pd() {
-            inner * self.pd.split
+            self.size.width * self.pd.split
         } else {
-            inner
+            self.size.width
         };
         let compact = width < 1000.;
         let widths = if compact {
             [
-                46.,
-                if wall { 104. } else { 91. },
-                54.,
-                122.,
+                44.,
+                if wall { 102. } else { 88. },
+                52.,
+                114.,
                 28.,
                 88.,
-                32.,
-                35.,
-                119.,
+                30.,
+                34.,
+                122.,
             ]
         } else {
             [
-                58.,
-                if wall { 170. } else { 108. },
-                73.,
-                197.,
-                33.,
-                107.,
-                38.,
-                43.,
-                149.,
+                52.,
+                if wall { 164. } else { 104. },
+                64.,
+                156.,
+                32.,
+                98.,
+                36.,
+                40.,
+                148.,
             ]
         };
         let columns = match entry {
@@ -393,7 +608,7 @@ impl Desktop {
                         elapsed % 1000
                     )
                 };
-                let text = |s: &Option<String>| s.clone().unwrap_or_default();
+                let text = |v: &Option<String>| v.clone().unwrap_or_default();
                 let direction = event
                     .direction
                     .clone()
@@ -414,11 +629,15 @@ impl Desktop {
                 ]
             }
         };
-        let mut line = row()
-            .size_full()
-            .px(s.p(5.))
-            .text_size(s.p(if compact { 11.5 } else { 12.5 }))
-            .font_family(self.mono());
+        let mono = self.mono();
+        let is_header = entry.is_none();
+        let mut line = row().size_full().px(s.p(8.)).text_size(s.p(if is_header {
+            11.
+        } else if compact {
+            11.5
+        } else {
+            12.
+        }));
         for (i, column) in columns.into_iter().enumerate() {
             // The decoded header and bus readings remain in the detail pane.
             if (width < 730. && i == 8)
@@ -427,45 +646,79 @@ impl Desktop {
             {
                 continue;
             }
-            let mut cell = div().px(s.p(5.)).truncate();
+            let mut cell = div().px(s.p(4.)).truncate();
             if i < widths.len() {
                 cell = cell.w(s.p(widths[i])).flex_none();
             } else {
-                cell = cell.flex_1();
+                cell = cell.flex_1().min_w_0();
             }
-            if entry.is_some() {
-                if i == 3 {
-                    let accent = match column.as_str() {
-                        "Request" | "EPR Request" => s.hot,
-                        "Reject" | "Soft Reset" => s.danger,
-                        "Accept" | "PS RDY" => s.good,
-                        "Source Cap" | "EPR Src Cap" => s.colors[0],
-                        _ => s.text,
-                    };
+            if is_header {
+                line = line.child(cell.child(column));
+                continue;
+            }
+            if i == 3 {
+                let (accent, highlight) = msg_style(&column, s);
+                if highlight {
                     line = line.child(
                         cell.flex().items_center().child(
                             s.badge(column.clone(), accent)
                                 .id("pd-type")
                                 .tooltip(tip(column))
-                                .h(s.p(20.))
-                                .px(s.p(6.))
+                                .h(s.p(19.))
+                                .px(s.p(5.))
+                                .text_size(s.p(11.))
                                 .max_w_full()
                                 .truncate(),
                         ),
                     );
-                    continue;
-                } else if matches!(i, 0 | 1 | 5) {
-                    cell = cell.text_color(s.muted);
+                } else {
+                    line = line.child(
+                        cell.id("pd-type")
+                            .tooltip(tip(column.clone()))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(accent)
+                            .child(column),
+                    );
                 }
+                continue;
             }
-            if i == 9 && !column.is_empty() && entry.is_some() {
+            if i == 5 {
+                if column.is_empty() {
+                    line = line.child(cell.text_color(s.faint).child("—"));
+                } else {
+                    let color = direction_color(&column, s);
+                    line = line.child(
+                        cell.child(
+                            self.num(column)
+                                .text_size(s.p(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color)
+                                .truncate(),
+                        ),
+                    );
+                }
+                continue;
+            }
+            if matches!(i, 0 | 1 | 2 | 4 | 6 | 7 | 8) {
+                let color = match i {
+                    0 => s.faint,
+                    8 => s.ink,
+                    _ => s.muted,
+                };
+                line = line.child(cell.child(self.num(column).text_color(color).truncate()));
+                continue;
+            }
+            if i == 9 && !column.is_empty() {
                 line = line.child(
                     cell.id("pd-summary")
+                        .font_family(mono.clone())
+                        .font_features(tabular_features())
+                        .text_color(s.ink)
                         .tooltip(tip(column.clone()))
                         .child(column),
                 );
             } else {
-                line = line.child(cell.child(column));
+                line = line.child(cell.text_color(s.ink).child(column));
             }
         }
         line
@@ -478,131 +731,197 @@ impl Desktop {
         let selected = self.pd.selected == Some(index);
         let base = row()
             .id(("pd-row", index))
-            .h(s.p(if self.size.height < 480. { 25. } else { 29. }))
+            .h(s.p(if self.size.height < 480. { 24. } else { 26. }))
             .w_full()
             .border_b_1()
             .border_color(s.grid);
         if event.divider {
-            return base.bg(s.bg).justify_center().child(s.label(format!(
-                "{}   {}",
-                system_time(event.t as f64),
-                self.t("pdDisconnected")
-            )));
+            return base.bg(s.chrome).justify_center().child(
+                self.num(format!(
+                    "{}   {}",
+                    system_time(event.t as f64),
+                    self.t("pdDisconnected")
+                ))
+                .text_size(s.p(11.))
+                .text_color(s.muted),
+            );
         }
-        let color = if selected {
-            s.tint
-        } else if position.is_multiple_of(2) {
-            s.raised
-        } else {
-            s.panel
-        };
         base.cursor_pointer()
-            .relative()
-            .bg(color)
-            .when(selected, |b| {
-                b.child(div().absolute().left_0().h_full().w(s.p(3.)).bg(s.hot))
-            })
-            .when(!selected, |b| b.hover(move |b| b.bg(s.hover)))
+            .bg(if selected { s.tint } else { s.panel })
+            .when(!selected, |b| b.hover(move |b| b.bg(s.hover.opacity(0.6))))
             .child(self.pd_columns(Some((position, event))))
             .on_click(cx.listener(move |this, _, _, cx| this.select_pd(index, cx)))
     }
 
-    fn pd_detail(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn pd_detail(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let compact = self.size.height < 480. && !self.side_pd();
-        let mut detail = s
-            .card()
-            .id(("pd-detail", self.pd.selected.unwrap_or(usize::MAX)))
+        let mono = self.mono();
+        let detail_width = if self.side_pd() {
+            self.size.width * (1. - self.pd.split)
+        } else {
+            self.size.width
+        };
+        let two_col = detail_width >= 760.;
+        let pane = s.dock_panel().relative().flex_1().min_h_0().min_w_0();
+        let Some(index) = self.pd.selected else {
+            return pane.child(
+                col()
+                    .flex_1()
+                    .justify_center()
+                    .items_center()
+                    .text_center()
+                    .gap(s.p(4.))
+                    .px(s.p(16.))
+                    .child(
+                        div()
+                            .text_size(s.p(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(s.muted)
+                            .child(self.t("selectMessage")),
+                    )
+                    .when(
+                        self.side_pd() || (self.size.height - 130.) * (1. - self.pd.split) > 90.,
+                        |b| {
+                            b.child(
+                                div()
+                                    .text_size(s.p(12.))
+                                    .text_color(s.faint)
+                                    .child(self.t("selectMessageHint")),
+                            )
+                        },
+                    ),
+            );
+        };
+        let item = self.pd.log.get(index);
+        let raw = wire_bytes(item.event.bytes.as_deref().unwrap_or_default())
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let copy = if raw.is_empty() {
+            self.pd
+                .detail
+                .as_ref()
+                .map(Value::to_string)
+                .unwrap_or_else(|| item.event.summary.clone().unwrap_or_default())
+        } else {
+            raw.clone()
+        };
+        let direction = item
+            .event
+            .direction
+            .clone()
+            .or_else(|| item.event.role.clone())
+            .unwrap_or_default()
+            .replace('→', " → ")
+            .replace('←', " ← ");
+        let header = row()
+            .flex_none()
+            .min_h(s.p(34.))
+            .px(s.p(14.))
+            .py(s.p(4.))
+            .gap(s.p(10.))
+            .bg(s.panel)
+            .border_b_1()
+            .border_color(s.grid)
+            .child(
+                div()
+                    .text_size(s.p(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(s.ink)
+                    .child(item.event.msg_type.clone().unwrap_or_default()),
+            )
+            .when(!direction.is_empty(), |b| {
+                let color = direction_color(&direction, s);
+                b.child(
+                    self.num(direction)
+                        .text_size(s.p(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color),
+                )
+            })
+            .when(
+                item.event.vbus.is_some() || item.event.ibus.is_some(),
+                |b| {
+                    b.child(
+                        self.num(bus(&item.event))
+                            .text_size(s.p(11.5))
+                            .text_color(s.muted),
+                    )
+                },
+            )
+            .child(spacer())
+            .child(
+                s.button(
+                    "copy-pd",
+                    "square-multiple",
+                    self.t("copy"),
+                    enabled(!copy.is_empty(), Kind::Flat),
+                )
+                .h(s.p(24.))
+                .px(s.p(7.))
+                .text_size(s.p(11.5))
+                .text_color(s.muted)
+                .when(!copy.is_empty(), |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_text(copy.clone(), cx);
+                    }))
+                }),
+            );
+        let mut body = col()
+            .id(("pd-detail", index))
             .overflow_y_scroll()
             .track_scroll(&self.pd.detail_scroll)
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .gap(s.p(if compact { 5. } else { 10. }))
-            .p(s.p(if compact { 6. } else { 15. }));
-        if let Some(index) = self.pd.selected {
-            let item = self.pd.log.get(index);
-            let raw = wire_bytes(item.event.bytes.as_deref().unwrap_or_default())
-                .iter()
-                .map(|byte| format!("{byte:02X}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let copy = if raw.is_empty() {
-                self.pd
-                    .detail
-                    .as_ref()
-                    .map(Value::to_string)
-                    .unwrap_or_else(|| item.event.summary.clone().unwrap_or_default())
-            } else {
-                raw.clone()
-            };
-            detail = detail.child(
+            .px(s.p(12.))
+            .py(s.p(6.))
+            .gap(s.p(4.));
+        if !raw.is_empty() {
+            body = body.child(
                 row()
-                    .flex_wrap()
-                    .gap(s.p(11.))
                     .flex_none()
-                    .child(s.heading(item.event.msg_type.clone().unwrap_or_default()))
-                    .when(
-                        item.event.vbus.is_some() || item.event.ibus.is_some(),
-                        |b| b.child(s.badge(bus(&item.event), s.good).font_family(self.mono())),
-                    )
-                    .child(spacer())
+                    .gap(s.p(10.))
+                    .px(s.p(10.))
+                    .py(s.p(5.))
+                    .rounded(s.p(5.))
+                    .bg(s.plot_bg)
+                    .child(s.section_label("RAW").text_color(s.faint))
                     .child(
-                        s.button(
-                            "copy-pd",
-                            "square-multiple",
-                            self.t("copy"),
-                            enabled(!copy.is_empty(), Kind::Plain),
-                        )
-                        .when(!copy.is_empty(), |b| {
-                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_text(copy.clone(), cx);
-                            }))
-                        }),
+                        self.num(raw)
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(s.p(11.5))
+                            .text_color(s.muted),
                     ),
             );
-            if !raw.is_empty() {
-                detail = detail.child(
-                    s.label(raw)
-                        .font_family(self.mono())
-                        .flex_none()
-                        .bg(s.panel)
-                        .rounded(s.p(6.))
-                        .px(s.p(10.))
-                        .py(s.p(7.)),
-                );
-            }
-            if let Some(tree) = &self.pd.detail {
-                detail = detail.child(table(tree, s, 0, &self.mono()));
-            } else {
-                detail = detail.child(
+        }
+        if let Some(tree) = &self.pd.detail {
+            body = body.child(inspector(tree, s, 0, &mono, two_col, 1));
+        } else {
+            body = body.child(
+                s.label(
                     item.event
                         .summary
                         .clone()
                         .unwrap_or_else(|| self.t("noDecodeResult")),
-                );
-            }
-        } else {
-            detail = detail
-                .justify_center()
-                .items_center()
-                .text_center()
-                .gap(s.p(6.))
-                .child(s.heading(self.t("selectMessage")))
-                .when(
-                    self.side_pd() || (self.size.height - 157.) * (1. - self.pd.split) > 96.,
-                    |b| b.child(s.label(self.t("selectMessageHint"))),
-                );
+                )
+                .px(s.p(6.))
+                .py(s.p(4.)),
+            );
         }
-        detail
-    }
-
-    fn pd_gutter(&self) -> f32 {
-        if self.size.height < 480. {
-            5.
-        } else {
-            12.
-        }
+        pane.child(header).child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(body)
+                .child(s.scrollbar(&self.pd.detail_scroll, cx)),
+        )
     }
 
     fn side_pd(&self) -> bool {
@@ -620,9 +939,9 @@ impl Desktop {
         let size = self.pd.body.get().size;
         let delta = event.position - start;
         self.pd.split = if self.side_pd() {
-            (split + f32::from(delta.x) / f32::from(size.width).max(1.)).clamp(0.48, 0.75)
+            (split + f32::from(delta.x) / f32::from(size.width).max(1.)).clamp(0.45, 0.75)
         } else {
-            (split + f32::from(delta.y) / f32::from(size.height).max(1.)).clamp(0.25, 0.8)
+            (split + f32::from(delta.y) / f32::from(size.height).max(1.)).clamp(0.25, 0.80)
         };
         cx.notify();
     }
@@ -630,9 +949,10 @@ impl Desktop {
     pub(in crate::desktop) fn pd_view(&mut self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let side = self.side_pd();
-        let tall = side || (self.size.height - 157.) * self.pd.split > 144.;
+        let tall = side || (self.size.height - 120.) * self.pd.split > 130.;
         let mut list = s
-            .card()
+            .dock_panel()
+            .relative()
             .flex_none()
             .min_h_0()
             .min_w_0()
@@ -640,12 +960,12 @@ impl Desktop {
             .when(!side, |b| b.w_full().h(relative(self.pd.split)))
             .child(
                 div()
-                    .h(s.p(if self.size.height < 480. { 25. } else { 33. }))
+                    .h(s.p(26.))
                     .flex_none()
                     .border_b_1()
                     .border_color(s.line)
                     .bg(s.panel)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(s.muted)
                     .child(self.pd_columns(None)),
             );
@@ -655,52 +975,66 @@ impl Desktop {
                     .flex_1()
                     .justify_center()
                     .items_center()
-                    .gap(s.p(8.))
-                    .px(s.p(14.))
+                    .gap(s.p(4.))
+                    .px(s.p(16.))
                     .text_center()
-                    .when(tall, |b| b.child(s.empty_icon("flash")))
-                    .child(s.heading(self.t(if self.pd.count() == 0 {
-                        "waitingPd"
-                    } else {
-                        "optionSearchEmpty"
-                    })))
+                    .child(
+                        div()
+                            .text_size(s.p(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(s.muted)
+                            .child(self.t(if self.pd.count() == 0 {
+                                "waitingPd"
+                            } else {
+                                "optionSearchEmpty"
+                            })),
+                    )
                     .when(tall && self.pd.count() == 0, |b| {
-                        b.child(s.label(self.t("waitingPdHint")))
+                        b.child(
+                            div()
+                                .text_size(s.p(12.))
+                                .text_color(s.faint)
+                                .child(self.t("waitingPdHint")),
+                        )
                     }),
             )
         } else {
             list.child(
-                uniform_list(
-                    "messages",
-                    self.pd.visible.len(),
-                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                        range.map(|i| this.pd_row(i, cx)).collect()
-                    }),
-                )
-                .track_scroll(&self.pd.scroll)
-                .flex_1()
-                .min_h_0(),
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        uniform_list(
+                            "messages",
+                            self.pd.visible.len(),
+                            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                range.map(|i| this.pd_row(i, cx)).collect()
+                            }),
+                        )
+                        .track_scroll(&self.pd.scroll)
+                        .flex_1()
+                        .min_h_0(),
+                    )
+                    .child(s.scrollbar(&self.pd.scroll.0.borrow().base_handle, cx)),
             )
-            .child(s.scrollbar(&self.pd.scroll.0.borrow().base_handle, cx))
         };
-        let gutter = s.p(self.pd_gutter());
         let splitter = row()
             .id("splitter")
             .group("splitter")
             .flex_none()
             .justify_center()
+            .bg(s.panel)
             .when(side, |b| {
-                b.w(gutter).h_full().cursor(CursorStyle::ResizeColumn)
+                b.w(px(5.)).h_full().cursor(CursorStyle::ResizeColumn)
             })
             .when(!side, |b| {
-                b.h(gutter).w_full().cursor(CursorStyle::ResizeRow)
+                b.h(px(5.)).w_full().cursor(CursorStyle::ResizeRow)
             })
             .child(
-                div()
-                    .rounded_full()
-                    .bg(s.faint.opacity(0.55))
-                    .when(side, |b| b.w(s.p(3.)).h(s.p(38.)))
-                    .when(!side, |b| b.w(s.p(38.)).h(s.p(3.)))
+                if side { s.hairline_v() } else { s.hairline_h() }
                     .group_hover("splitter", move |b| b.bg(s.hot)),
             )
             .on_mouse_down(
@@ -712,12 +1046,16 @@ impl Desktop {
         col()
             .flex_1()
             .min_h_0()
+            .bg(s.panel)
             .child(self.pd_toolbar(cx))
             .when(self.pd.full(), |b| {
                 b.child(
-                    div()
-                        .px(gutter)
-                        .pt(s.p(6.))
+                    row()
+                        .flex_none()
+                        .px(s.p(12.))
+                        .py(s.p(5.))
+                        .bg(s.danger.opacity(if s.dark { 0.12 } else { 0.08 }))
+                        .text_size(s.p(12.))
                         .text_color(s.danger)
                         .child(self.t("pdCaptureFull")),
                 )
@@ -727,15 +1065,13 @@ impl Desktop {
                     .relative()
                     .flex()
                     .flex_1()
-                    .m(gutter)
                     .min_h_0()
                     .min_w_0()
                     .when(!side, |b| b.flex_col())
                     .child(measure_bounds(self.pd.body.clone()))
                     .child(list)
                     .child(splitter)
-                    .child(self.pd_detail(cx))
-                    .child(s.scrollbar(&self.pd.detail_scroll, cx)),
+                    .child(self.pd_detail(cx)),
             )
     }
 }

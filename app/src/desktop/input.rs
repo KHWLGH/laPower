@@ -268,15 +268,15 @@ impl Render for Field {
         row()
             .id("edit")
             .w_full()
-            .h(s.p(32.))
+            .h(s.p(28.))
             .px(s.p(8.))
-            .bg(s.raised)
+            .bg(s.surface)
             .overflow_hidden()
             .track_focus(&focus)
             .cursor_text()
             .border_1()
             .border_color(if focused { s.hot } else { s.line })
-            .rounded(s.p(7.))
+            .rounded(s.p(5.))
             .on_key_down(cx.listener(Self::keyboard))
             .on_mouse_down(
                 MouseButton::Left,
@@ -318,14 +318,14 @@ impl Render for Field {
                         let run = TextRun {
                             len: text.len(),
                             font: window.text_style().font(),
-                            color: if hint { s.muted } else { s.text },
+                            color: if hint { s.faint } else { s.ink },
                             background_color: None,
                             underline: None,
                             strikethrough: None,
                         };
                         let line = window
                             .text_system()
-                            .shape_line(text, s.p(13.), &[run], None);
+                            .shape_line(text, s.p(12.5), &[run], None);
                         let offset =
                             (line.x_for_index(caret) - bounds.size.width + px(2.)).max(px(0.));
                         let left = bounds.left() - offset;
@@ -335,7 +335,7 @@ impl Render for Field {
                             let color = if selected.is_empty() {
                                 s.hot
                             } else {
-                                s.hot.opacity(0.3)
+                                s.hot.opacity(0.22)
                             };
                             window.paint_quad(fill(
                                 Bounds::new(

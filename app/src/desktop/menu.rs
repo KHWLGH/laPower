@@ -204,8 +204,8 @@ impl Desktop {
             || self.panel == Some(Panel::Font(id));
         s.button(id, "", "", enabled(available, Kind::Plain))
             .justify_between()
-            .px(s.p(10.))
-            .gap(s.p(10.))
+            .px(s.p(8.))
+            .gap(s.p(8.))
             .min_w_0()
             .when(expanded, |b| b.border_color(s.hot))
             .child(div().min_w_0().truncate().child(label.into()))
@@ -291,7 +291,7 @@ impl Dropdown {
         let option = row()
             .id(("option", index))
             .flex_none()
-            .rounded(s.p(6.))
+            .rounded(s.p(5.))
             .when(item.enabled, |b| {
                 b.cursor_pointer()
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -306,7 +306,7 @@ impl Dropdown {
             });
         if let Some(color) = item.swatch {
             return option
-                .size(s.p(30.))
+                .size(s.p(28.))
                 .justify_center()
                 .border_1()
                 .border_color(if index == self.cursor {
@@ -317,39 +317,43 @@ impl Dropdown {
                 .tooltip(shell::tip(item.label.clone()))
                 .child(
                     row()
-                        .size(s.p(22.))
+                        .size(s.p(20.))
                         .rounded(s.p(4.))
                         .justify_center()
                         .bg(color)
+                        .border_1()
+                        .border_color(s.ink.opacity(0.14))
                         .when(current, |b| {
                             b.child(
                                 div()
-                                    .size(s.p(9.))
+                                    .size(s.p(8.))
                                     .rounded_full()
                                     .bg(white())
                                     .border_1()
-                                    .border_color(black().opacity(0.4)),
+                                    .border_color(black().opacity(0.45)),
                             )
                         }),
                 );
         }
-        let fg = if !item.enabled {
-            s.faint
-        } else if current {
-            s.hot
-        } else {
-            s.text
-        };
+        let fg = if !item.enabled { s.faint } else { s.ink };
         option
             .gap(s.p(8.))
-            .h(s.p(34.))
-            .px(s.p(9.))
+            .h(s.p(28.))
+            .px(s.p(8.))
+            .text_size(s.p(12.5))
             .text_color(fg)
+            .when(current, |b| b.font_weight(FontWeight::MEDIUM))
             .when(item.label.len() > 28, |row| {
                 row.tooltip(shell::tip(item.label.clone()))
             })
-            .when(index == self.cursor, |b| b.bg(s.tint))
-            .when(!item.icon.is_empty(), |b| b.child(s.icon(item.icon, 16.)))
+            .when(index == self.cursor, |b| b.bg(s.hover))
+            .when(!item.icon.is_empty(), |b| {
+                b.child(s.icon(item.icon, 14.).text_color(if item.enabled {
+                    s.muted
+                } else {
+                    s.faint
+                }))
+            })
             .child(
                 div()
                     .flex_1()
@@ -361,13 +365,15 @@ impl Dropdown {
                 b.child(
                     s.label(item.detail.clone())
                         .font_family(view.mono())
+                        .font_features(tabular_features())
                         .flex_none(),
                 )
             })
             .child(
                 div()
-                    .w(s.p(15.))
+                    .w(s.p(14.))
                     .flex_none()
+                    .text_color(s.hot)
                     .when(current, |b| b.child("✓")),
             )
     }
@@ -376,18 +382,18 @@ impl Dropdown {
         let s = view.skin;
         let grid = self.rows[0].swatch.is_some();
         let width = match self.id {
-            _ if grid => 30. * SWATCH_COLUMNS as f32 + 15.,
-            "rate" => 300.,
-            "device-menu" => 332.,
-            "emulation" | "language" => 266.,
-            "legalDocument" => 360.,
-            _ => 196.,
+            _ if grid => 28. * SWATCH_COLUMNS as f32 + 12.,
+            "rate" => 284.,
+            "device-menu" => 316.,
+            "emulation" | "language" => 256.,
+            "legalDocument" => 352.,
+            _ => 188.,
         };
         let width = s
             .p(width)
             .max(self.anchor.size.width)
             .min(s.p(view.size.width - 20.));
-        let height = view.popup_height(self.anchor).min(s.p(420.));
+        let height = view.popup_height(self.anchor).min(s.p(400.));
         let list = col()
             .when(grid, |b| b.flex_row().flex_wrap().justify_center())
             .id(format!("choices-{}", self.id))
@@ -405,11 +411,11 @@ impl Dropdown {
             .w(width)
             .max_h(height)
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .p(s.p(5.))
-            .bg(s.surface)
+            .p(s.p(4.))
+            .bg(s.raised)
             .border_1()
-            .border_color(s.line)
-            .rounded(s.p(10.))
+            .border_color(s.line_strong)
+            .rounded(s.p(7.))
             .shadow_lg()
             .child(list)
             .child(s.scrollbar(&self.scroll, cx));

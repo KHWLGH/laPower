@@ -17,14 +17,25 @@ pub(super) const RATES: [(u64, &str); 8] = [
     (10000, "rate01"),
 ];
 
-fn value(v: f64, digits: usize) -> String {
+const CHANNEL_KEYS: [&str; 8] = [
+    "showVoltage",
+    "showCurrent",
+    "showPower",
+    "showTemp",
+    "showDpDn",
+    "showDpDn",
+    "showCc",
+    "showCc",
+];
+
+fn value(v: f64, digits: usize) -> SharedString {
     if !v.is_finite() {
-        return "—".into();
+        return SharedString::new_static("—");
     }
     if v.abs() >= 10000. {
-        return format!("{v:.2e}");
+        return format!("{v:.2e}").into();
     }
-    format!("{v:.digits$}")
+    format!("{v:.digits$}").into()
 }
 
 impl Desktop {
@@ -88,6 +99,11 @@ impl Desktop {
         });
     }
 
+    fn toggle_channel(&mut self, channel: usize, cx: &mut Context<Self>) {
+        let key = CHANNEL_KEYS[channel.min(CHANNEL_KEYS.len() - 1)];
+        self.set(key, !self.prefs.flag(key), cx);
+    }
+
     fn commands(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = self.skin;
         let compact = self.size.width
@@ -108,21 +124,54 @@ impl Desktop {
         let configure_pause = !auto && self.prefs.values["autoPause"]["basis"] == "none";
         let temp = self.connection.temp_on;
         let report = self.data.len() > 1 || self.reports.running();
-        let split = |button: Stateful<Div>, key, panel, on: bool| {
+        let active_wash = if s.dark { s.surface } else { s.hover };
+        let split_action = |button: Stateful<Div>, key: &'static str, panel: Panel| {
             let open = self.panel == Some(panel);
             row()
                 .flex_none()
-                .rounded(s.p(7.))
-                .when(on || open, |b| b.bg(s.tint))
+                .rounded(s.p(5.))
+                .when(open, |b| b.bg(active_wash))
                 .child(button.pr(s.p(if tiny { 3. } else { 6. })))
-                .child(div().w(px(1.)).h(s.p(15.)).bg(if on || open {
-                    s.hot.opacity(0.28)
-                } else {
-                    s.line
-                }))
                 .child(
-                    s.button(key, "", "", active(open || on))
-                        .px(s.p(if tiny { 2. } else { 5. }))
+                    s.button(key, "", "", Kind::Flat)
+                        .px(s.p(if tiny { 2. } else { 4. }))
+                        .child(s.chevron(open))
+                        .tooltip(tip(self.t(key)))
+                        .flyout(panel, cx),
+                )
+        };
+        let split_chip = |chip: Stateful<Div>, key: &'static str, panel: Panel, on: bool| {
+            let open = self.panel == Some(panel);
+            let lit = on || open;
+            row()
+                .flex_none()
+                .h(s.p(26.))
+                .rounded(s.p(5.))
+                .overflow_hidden()
+                .bg(if lit {
+                    active_wash
+                } else {
+                    transparent_black()
+                })
+                .child(
+                    chip.h_full()
+                        .border_0()
+                        .rounded_none()
+                        .bg(transparent_black())
+                        .px(s.p(if tiny { 5. } else { 7. })),
+                )
+                .when(lit, |b| b.child(div().w(px(1.)).h(s.p(12.)).bg(s.line)))
+                .child(
+                    row()
+                        .id(key)
+                        .flex_none()
+                        .h_full()
+                        .px(s.p(if tiny { 3. } else { 5. }))
+                        .cursor_pointer()
+                        .focusable()
+                        .tab_stop(true)
+                        .hover(move |b| b.bg(s.hover))
+                        .active(|b| b.opacity(0.76))
                         .child(s.chevron(open))
                         .tooltip(tip(self.t(key)))
                         .flyout(panel, cx),
@@ -131,7 +180,7 @@ impl Desktop {
         s.toolbar()
             .id("record-bar")
             .overflow_x_scroll()
-            .gap(s.p(if mini { 1. } else { 4. }))
+            .gap(s.p(if mini { 2. } else { 4. }))
             .when(tiny, |b| b.px(s.p(5.)))
             .child(self.record_button(false, cx))
             .when(!compact, |b| {
@@ -139,13 +188,13 @@ impl Desktop {
             })
             .child(
                 self.select_button("rate", rate, !self.connection.busy)
-                    .min_w(s.p(if mini { 70. } else { 90. }))
+                    .min_w(s.p(if mini { 70. } else { 88. }))
                     .when(tiny, |b| b.px(s.p(6.)).gap(s.p(5.)))
                     .tooltip(tip(self.t("sampleRate")))
                     .when(!self.connection.busy, |b| b.on_popup(cx, Self::rate_menu)),
             )
             .when(!tiny, |b| b.child(s.rule()))
-            .child(split(
+            .child(split_action(
                 s.button(
                     "csv-out",
                     "arrow-export",
@@ -162,7 +211,6 @@ impl Desktop {
                 }),
                 "exportOptions",
                 Panel::Csv,
-                false,
             ))
             .child(
                 s.button(
@@ -210,14 +258,19 @@ impl Desktop {
                     "display",
                     "eye",
                     label("display"),
-                    active(self.panel == Some(Panel::Display)),
+                    if self.panel == Some(Panel::Display) {
+                        Kind::Selected
+                    } else {
+                        Kind::Flat
+                    },
                 )
+                .h(s.p(26.))
                 .child(s.chevron(self.panel == Some(Panel::Display)))
                 .tooltip(tip(self.t("display")))
                 .flyout(Panel::Display, cx),
             )
-            .child(split(
-                s.button("auto", "pause", label("autoPause"), active(auto))
+            .child(split_chip(
+                s.toggle_chip("auto", "pause", label("autoPause"), auto)
                     .tooltip(tip(self.t("autoPause")))
                     .when(configure_pause, |b| b.flyout(Panel::AutoPause, cx))
                     .when(!configure_pause, |b| {
@@ -230,13 +283,14 @@ impl Desktop {
                 Panel::AutoPause,
                 auto,
             ))
-            .child(split(
-                s.button(
+            .child(split_chip(
+                s.toggle_chip(
                     "temp",
-                    "fire",
+                    "thermometer",
                     label("temperatureService"),
-                    enabled(!self.connection.temp_busy, active(temp)),
+                    temp && !self.connection.temp_busy,
                 )
+                .when(self.connection.temp_busy, |b| b.opacity(0.5))
                 .tooltip(tip(self.t("temperatureService")))
                 .when(!self.connection.temp_busy, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.toggle_temp(cx)))
@@ -247,7 +301,17 @@ impl Desktop {
             ))
     }
 
-    fn reading(&self, i: usize, live: f64, stats: Stats, height: f32, width: f32) -> Div {
+    #[allow(clippy::too_many_arguments)]
+    fn reading(
+        &self,
+        i: usize,
+        live: f64,
+        stats: Stats,
+        visible: bool,
+        compact_h: bool,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let s = self.skin;
         let accent = s.colors[i];
         let digits = if i == 3 { 1 } else { 4 };
@@ -257,143 +321,149 @@ impl Desktop {
         } else {
             ["minimum", "average", "maximum"]
         };
-        let cap = stats.max.abs().max(stats.min.abs());
-        let level = if stats.count > 0 && cap > 0. && live.is_finite() {
-            (live.abs() / cap).min(1.) as f32
-        } else {
-            0.
-        };
-        let compact = width < 225.;
-        let short = height < 110.;
-        let inline = height < 99.;
-        let icon = ["flash", "heart-pulse", "plug-connected", "fire"][i];
-        let title = row()
-            .gap(s.p(if inline { 4. } else { 6. }))
-            .when(!inline || !compact, |b| {
-                b.child(
-                    row()
-                        .flex_none()
-                        .justify_center()
-                        .size(s.p(if short { 20. } else { 23. }))
-                        .rounded(s.p(7.))
-                        .bg(accent.opacity(0.11))
-                        .child(s.icon(icon, 16.).text_color(accent)),
-                )
-            })
+        let compact = width < 224.;
+        let number = value(live, digits);
+        let available = (width - if compact { 92. } else { 108. }).max(60.);
+        let font_size =
+            (available / (number.chars().count().max(1) as f32 * 0.62)).min(if compact_h {
+                18.5
+            } else if compact {
+                19.5
+            } else {
+                21.
+            });
+        let unit_size: f32 = if compact_h { 11. } else { 12. };
+        let unit_lift = ((font_size - unit_size) * 0.16).max(0.);
+
+        let mut header = row()
+            .gap(s.p(6.))
+            .min_w_0()
+            .child(s.dot(if visible {
+                accent
+            } else {
+                s.faint.opacity(0.45)
+            }))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(inline && compact, |b| {
-                        b.text_color(accent).text_size(s.p(12.))
-                    })
+                    .text_size(s.p(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if visible { s.muted } else { s.faint })
                     .child(self.t(LABELS[i])),
-            )
-            .child(spacer())
-            .when(i == 3, |b| {
-                let on = self.connection.temp_on;
-                b.child(s.dot(if on { s.good } else { s.faint }))
-                    .when(!compact && !inline, |b| {
-                        b.child(s.label(self.t(if on { "connected" } else { "disconnected" })))
-                    })
-            })
-            .when(signed, |b| {
-                b.child(
-                    s.icon(
-                        if live < 0. {
-                            "arrow-left"
-                        } else {
-                            "arrow-right"
-                        },
-                        16.,
-                    )
-                    .text_color(accent),
-                )
-                .when(!compact && !inline, |b| {
-                    b.child(s.label(self.t(if live < 0. {
+            );
+        if i == 3 {
+            let on = self.connection.temp_on;
+            header = header.child(
+                row()
+                    .id("temp-status")
+                    .flex_none()
+                    .gap(s.p(4.))
+                    .tooltip(tip(self.t(if on { "connected" } else { "disconnected" })))
+                    .child(div().flex_none().size(s.p(5.)).rounded_full().bg(if on {
+                        s.live
+                    } else {
+                        s.faint.opacity(0.5)
+                    }))
+                    .when(!compact && self.prefs.locale != "en" && !on, |b| {
+                        b.child(
+                            div()
+                                .text_size(s.p(10.5))
+                                .text_color(s.faint)
+                                .child(self.t("disconnected")),
+                        )
+                    }),
+            );
+        } else if signed {
+            header = header.child(
+                div()
+                    .id("current-dir")
+                    .flex_none()
+                    .text_size(s.p(11.))
+                    .text_color(if visible { accent } else { s.faint })
+                    .tooltip(tip(self.t(if live < 0. {
                         "reverseCurrent"
                     } else {
                         "forwardCurrent"
                     })))
-                })
-            });
-        let number = value(live, digits);
-        let available = if inline {
-            width - if compact { 98. } else { 130. }
-        } else {
-            width - 62.
-        };
-        let font_size = (available / (number.chars().count() as f32 * 0.62)).min(if inline {
-            20.
-        } else if short {
-            24.
-        } else {
-            29.
-        });
-        let reading = row()
+                    .child(if live < 0. { "←" } else { "→" }),
+            );
+        }
+
+        let reading = div()
+            .flex()
+            .items_end()
+            .justify_end()
             .flex_none()
-            .gap(s.p(if inline { 4. } else { 7. }))
+            .gap(s.p(3.))
             .child(
-                div()
-                    .font_family(self.mono())
+                self.num(number)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(s.p(font_size))
-                    .line_height(s.p(font_size + 3.))
-                    .text_color(if live.is_finite() { s.text } else { s.faint })
-                    .child(number),
+                    .line_height(s.p(font_size * 1.06))
+                    .text_color(if !live.is_finite() {
+                        s.faint
+                    } else if visible {
+                        s.ink
+                    } else {
+                        s.muted
+                    }),
             )
             .child(
                 div()
-                    .text_color(accent)
-                    .text_size(s.p(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .w(s.p(18.))
+                    .pb(s.p(unit_lift))
+                    .text_size(s.p(unit_size))
+                    .line_height(s.p(unit_size * 1.06))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(if visible { s.muted } else { s.faint })
                     .child(UNITS[i]),
             );
-        let meter = div()
-            .h(s.p(3.))
-            .flex_none()
-            .rounded_full()
-            .bg(accent.opacity(0.12))
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(level))
-                    .rounded_full()
-                    .bg(accent.opacity(0.83)),
-            );
-        let mut strip =
-            row()
-                .w_full()
-                .justify_between()
-                .text_size(s.p(if compact { 11. } else { 12. }));
-        for (n, reading) in [stats.min, stats.mean(), stats.max].into_iter().enumerate() {
-            strip = strip.child(
-                col()
-                    .when(n == 1, |b| b.items_center())
-                    .when(n == 2, |b| b.items_end())
-                    .child(s.label(self.t(labels[n])).text_size(s.p(11.)))
-                    .child(
-                        div()
-                            .font_family(self.mono())
-                            .text_color(if stats.count > 0 { s.text } else { s.faint })
-                            .child(value(reading, digits.min(3))),
-                    ),
+
+        // Full-width compact micro-row spanning left-to-right seamlessly.
+        let stat_size = if compact { 10. } else { 10.5 };
+        let mut stats_row = row()
+            .w_full()
+            .justify_between()
+            .gap(s.p(4.))
+            .text_size(s.p(stat_size));
+        for (n, stat_val) in [stats.min, stats.mean(), stats.max].into_iter().enumerate() {
+            stats_row = stats_row.child(
+                row()
+                    .flex_none()
+                    .gap(s.p(3.))
+                    .child(div().text_color(s.faint).child(self.t(labels[n])))
+                    .child(self.num(value(stat_val, digits.min(3))).text_color(
+                        if stats.count > 0 && visible {
+                            s.muted
+                        } else {
+                            s.faint
+                        },
+                    )),
             );
         }
-        let card = s
-            .card()
+
+        col()
+            .id(("channel-badge", i))
             .flex_none()
-            .h(s.p(height))
-            .justify_between()
-            .px(s.p(if compact { 10. } else { 14. }))
-            .py(s.p(if short { 5. } else { 8. }));
-        let card = if inline {
-            card.child(title.child(reading))
-        } else {
-            card.child(title).child(reading)
-        };
-        card.child(meter).child(strip)
+            .w_full()
+            .gap(s.p(if compact_h { 4. } else { 6. }))
+            .px(s.p(if compact { 11. } else { 14. }))
+            .py(s.p(if compact_h { 7. } else { 10. }))
+            .cursor_pointer()
+            .when(!visible, |b| b.opacity(0.62))
+            .hover(move |b| b.bg(s.hover.opacity(if s.dark { 0.45 } else { 0.55 })))
+            .active(|b| b.opacity(0.84))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_channel(i, cx)))
+            .child(
+                row()
+                    .w_full()
+                    .gap(s.p(6.))
+                    .child(header)
+                    .child(spacer())
+                    .child(reading),
+            )
+            .child(stats_row)
     }
 
     pub(super) fn readings(&self) -> Values {
@@ -406,8 +476,9 @@ impl Desktop {
         self.live.unwrap_or(stored)
     }
 
-    fn sidebar(&self, width: f32) -> Stateful<Div> {
+    fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
+        let visible = self.prefs.channels();
         let stats = self
             .chart
             .summary
@@ -415,129 +486,192 @@ impl Desktop {
             .map(|(_, s)| *s)
             .unwrap_or_else(|| self.data.summary.readings());
         let live = self.readings();
-        let compact = self.size.height < 735.;
-        let gap = if compact { 6. } else { 8. };
-        let height = ((self.size.height - 155. - 4. * gap - if compact { 136. } else { 151. })
-            / 4.)
-            .clamp(71., 158.);
-        let mut side = col()
+        let (left, right) = self.chart.range(&self.data);
+        let span = if self.data.is_empty() {
+            0.
+        } else if self.chart.summary.is_some() {
+            (right - left).max(0.)
+        } else {
+            self.data.last_x()
+        };
+        let compact = self.size.height < 640.;
+        let narrow = width < 224.;
+
+        let mut rail = col()
             .id("readings")
             .h_full()
-            .w(s.p(width))
-            .flex_none()
-            .gap(s.p(gap))
+            .flex_1()
+            .min_w_0()
             .overflow_y_scroll()
-            .track_scroll(&self.chart.readings_scroll)
-            .children((0..4).map(|i| self.reading(i, live[i], stats.signals[i], height, width)));
-        let mut energy = s
-            .card()
-            .gap(s.p(5.))
-            .px(s.p(13.))
-            .py(s.p(if compact { 8. } else { 11. }))
-            .flex_none();
+            .track_scroll(&self.chart.readings_scroll);
+        for i in 0..4 {
+            rail = rail
+                .child(self.reading(i, live[i], stats.signals[i], visible[i], compact, width, cx))
+                .child(s.inset_divider());
+        }
+
+        // Calm tabular summary section (Energy, Capacity, Duration).
+        let mut summary = col()
+            .flex_none()
+            .px(s.p(if narrow { 11. } else { 14. }))
+            .py(s.p(if compact { 8. } else { 10. }))
+            .gap(s.p(if compact { 4. } else { 5. }));
         for (key, reading, unit) in [
-            ("energy", value(stats.energy.wh, 4), "Wh"),
-            ("capacity", value(stats.energy.mah, 2), "mAh"),
+            ("energy", value(stats.energy.wh, 4), Some("Wh")),
+            ("capacity", value(stats.energy.mah, 2), Some("mAh")),
+            ("duration", SharedString::from(duration(span)), None),
         ] {
-            energy = energy.child(
-                row()
-                    .gap(s.p(7.))
-                    .child(s.label(self.t(key)))
-                    .child(spacer())
-                    .child(
-                        div()
-                            .font_family(self.mono())
-                            .text_size(s.p(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(reading),
-                    )
-                    .child(s.label(unit).flex_none().whitespace_nowrap().w(s.p(32.))),
-            );
+            let val_size: f32 = if compact || narrow { 13. } else { 14. };
+            let unit_size: f32 = 11.;
+            let unit_lift = ((val_size - unit_size) * 0.16).max(0.);
+            let mut line = row()
+                .gap(s.p(6.))
+                .child(s.label(self.t(key)).text_size(s.p(11.5)))
+                .child(spacer());
+            if let Some(unit) = unit {
+                line = line.child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(s.p(4.))
+                        .child(
+                            self.num(reading)
+                                .text_size(s.p(val_size))
+                                .line_height(s.p(val_size * 1.1))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(s.ink),
+                        )
+                        .child(
+                            div()
+                                .w(s.p(28.))
+                                .pb(s.p(unit_lift))
+                                .text_size(s.p(unit_size))
+                                .line_height(s.p(unit_size * 1.1))
+                                .text_color(s.faint)
+                                .child(unit),
+                        ),
+                );
+            } else {
+                line = line.child(
+                    self.num(reading)
+                        .text_size(s.p(val_size - 0.5))
+                        .line_height(s.p((val_size - 0.5) * 1.1))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(s.muted),
+                );
+            }
+            summary = summary.child(line);
         }
 
         let mut signals = col()
-            .mt(s.p(if compact { 1. } else { 4. }))
-            .pt(s.p(if compact { 5. } else { 8. }))
-            .border_t_1()
-            .border_color(s.grid)
-            .gap(s.p(if compact { 3. } else { 5. }))
             .flex_none()
-            .child(s.label(self.t("signals")));
-        for i in [4, 6] {
+            .px(s.p(if narrow { 11. } else { 14. }))
+            .py(s.p(if compact { 7. } else { 9. }))
+            .gap(s.p(if compact { 3. } else { 4. }))
+            .child(s.section_label(self.t("signals")).text_color(s.faint));
+        for pair in [4usize, 6usize] {
+            let active_pair = visible[pair];
             signals = signals.child(
                 row()
-                    .gap(s.p(if width < 225. { 8. } else { 16. }))
-                    .children([i, i + 1].map(|channel| {
+                    .id(("signal-pair", pair))
+                    .rounded(s.p(4.))
+                    .px(s.p(2.))
+                    .py(s.p(1.5))
+                    .gap(s.p(if narrow { 8. } else { 14. }))
+                    .cursor_pointer()
+                    .when(!active_pair, |b| b.opacity(0.55))
+                    .hover(move |b| b.bg(s.hover.opacity(0.55)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_channel(pair, cx)))
+                    .children([pair, pair + 1].map(|channel| {
                         row()
                             .flex_1()
-                            .gap(s.p(3.))
-                            .text_size(s.p(if width < 225. { 11. } else { 12. }))
-                            .font_family(self.mono())
+                            .min_w_0()
+                            .gap(s.p(4.))
+                            .text_size(s.p(if narrow { 11. } else { 11.5 }))
+                            .child(s.dot(if active_pair {
+                                s.colors[channel]
+                            } else {
+                                s.faint
+                            }))
                             .child(
                                 div()
-                                    .text_color(s.colors[channel])
+                                    .font_family(self.mono())
+                                    .text_color(s.muted)
                                     .child(self.t(LABELS[channel])),
                             )
                             .child(spacer())
-                            .child(value(live[channel], 2))
-                            .child(s.label("V"))
+                            .child(self.num(value(live[channel], 2)).text_color(
+                                if live[channel].is_finite() {
+                                    s.ink
+                                } else {
+                                    s.faint
+                                },
+                            ))
+                            .child(div().text_size(s.p(10.5)).text_color(s.faint).child("V"))
                     })),
             );
         }
-        side = side.child(energy.child(signals));
-        side
+
+        rail = rail.child(summary).child(s.inset_divider()).child(signals);
+        s.dock_panel()
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(s.p(width))
+            .child(
+                row()
+                    .min_h_0()
+                    .flex_1()
+                    .child(rail)
+                    .child(s.scrollbar(&self.chart.readings_scroll, cx)),
+            )
     }
 
     fn legend(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let visible = self.prefs.channels();
-        let narrow = self.size.width < 1020.;
+        let narrow = self.size.width < 1100.;
         let tiny = self.size.width < 690.;
         let can_mark = self.recording || !self.data.is_empty();
         let has_marks = !self.data.markers.is_empty();
-        let items = (0..8).filter(|&i| visible[i]).map(|i| {
-            row()
-                .flex_none()
-                .when(tiny, |b| b.min_w(s.p(40.)).justify_center())
-                .gap(s.p(if tiny { 3. } else { 6. }))
-                .child(
-                    div()
-                        .size(s.p(if tiny { 6. } else { 8. }))
-                        .rounded_full()
-                        .bg(s.colors[i]),
-                )
-                .child(if narrow && i < 4 {
-                    UNITS[i].to_owned()
-                } else {
-                    self.t(LABELS[i])
-                })
+
+        let items = (0..8).map(|i| {
+            let on = visible[i];
+            let label = if (narrow || tiny) && i < 4 {
+                UNITS[i].to_owned()
+            } else {
+                self.t(LABELS[i])
+            };
+            s.channel_badge(i, label)
+                .id(("legend-ch", i))
+                .cursor_pointer()
+                .when(!on, |b| b.opacity(0.36))
+                .active(|b| b.opacity(0.75))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_channel(i, cx)))
         });
+
         row()
             .flex_none()
-            .gap(s.p(if tiny { 3. } else { 8. }))
-            .min_h(s.p(if tiny { 37. } else { 48. }))
-            .px(s.p(if tiny { 5. } else { 16. }))
-            .text_color(s.muted)
+            .gap(s.p(if tiny { 4. } else { 8. }))
+            .min_h(s.p(if tiny { 28. } else { 32. }))
+            .px(s.p(if tiny { 6. } else { 10. }))
+            .py(s.p(3.))
+            .bg(s.panel)
             .child(
                 row()
                     .flex_wrap()
                     .min_w_0()
-                    .justify_center()
-                    .when(tiny, |b| b.text_size(s.p(10.5)))
-                    .gap(s.p(if tiny {
-                        4.
-                    } else if narrow {
-                        10.
-                    } else {
-                        19.
-                    }))
+                    .gap(s.p(if tiny { 2. } else { 3. }))
                     .children(items),
             )
             .child(spacer())
             .child(
                 row()
-                    .rounded(s.p(7.))
-                    .bg(s.panel)
+                    .flex_none()
+                    .rounded(s.p(5.))
+                    .when(self.panel == Some(Panel::Markers), |b| {
+                        b.bg(if s.dark { s.surface } else { s.hover })
+                    })
                     .child(
                         s.button(
                             "mark",
@@ -549,6 +683,7 @@ impl Desktop {
                             },
                             enabled(can_mark, Kind::Flat),
                         )
+                        .h(s.p(24.))
                         .tooltip(tip(self.t("addMarkerHint")))
                         .when(can_mark, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.add_marker(None, cx)))
@@ -556,8 +691,9 @@ impl Desktop {
                     )
                     .child(
                         s.button("marker-list", "", "", enabled(has_marks, Kind::Flat))
+                            .h(s.p(24.))
                             .child(s.chevron(self.panel == Some(Panel::Markers)))
-                            .px(s.p(5.))
+                            .px(s.p(4.))
                             .tooltip(tip(self.t("markerList")))
                             .when(has_marks, |b| b.flyout(Panel::Markers, cx)),
                     ),
@@ -586,29 +722,27 @@ impl Desktop {
         };
         let short = self.size.height < 390.;
         let timeline = col()
-            .px(s.p(16.))
-            .pt(s.p(if short { 3. } else { 10. }))
-            .border_t_1()
-            .border_color(s.grid)
-            .pb(s.p(if short { 6. } else { 13. }))
-            .gap(s.p(7.))
+            .px(s.p(10.))
+            .pt(s.p(if short { 4. } else { 6. }))
+            .pb(s.p(if short { 5. } else { 8. }))
+            .gap(s.p(4.))
+            .bg(s.chrome.opacity(0.45))
             .flex_none()
             .when(!short, |b| {
                 b.child(
                     row()
                         .justify_between()
-                        .font_family(self.mono())
                         .text_color(s.muted)
-                        .text_size(s.p(12.))
-                        .child(time_label(&self.data, left, wall))
+                        .text_size(s.p(11.))
+                        .child(self.num(time_label(&self.data, left, wall)))
                         .when(self.size.width > 770., |b| {
-                            b.child(s.label(caption).font_family(self.ui_font()))
+                            b.child(s.label(caption).text_size(s.p(11.)))
                         })
-                        .child(time_label(
+                        .child(self.num(time_label(
                             &self.data,
                             if self.data.is_empty() { 0. } else { right },
                             wall,
-                        )),
+                        ))),
                 )
             })
             .child(self.plot(true, data, scale, cx));
@@ -617,26 +751,21 @@ impl Desktop {
                 .flex()
                 .min_h_0()
                 .flex_1()
-                .p(s.p(if short { 5. } else { 12. }))
-                .child(self.sidebar(width))
-                .child(s.scrollbar(&self.chart.readings_scroll, cx))
+                .child(self.sidebar(width, cx))
                 .child(
                     row()
                         .id("readings-drag")
                         .justify_center()
                         .flex_none()
-                        .w(s.p(if short { 6. } else { 12. }))
+                        .w(s.p(5.))
                         .h_full()
+                        .bg(s.panel)
                         .cursor(CursorStyle::ResizeColumn)
                         .tooltip(tip(self.t("adjustReadings")))
                         .group("resize-readings")
                         .child(
-                            div()
-                                .w(s.p(3.))
-                                .h(s.p(34.))
-                                .rounded_full()
-                                .bg(s.faint.opacity(0.45))
-                                .group_hover("resize-readings", move |b| b.bg(s.hot)),
+                            s.hairline_v()
+                                .group_hover("resize-readings", move |b| b.w(px(2.)).bg(s.hot)),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -646,11 +775,13 @@ impl Desktop {
                         ),
                 )
                 .child(
-                    s.card()
+                    s.dock_panel()
                         .flex_1()
                         .min_w_0()
                         .child(self.legend(cx))
+                        .child(s.hairline_h())
                         .child(plot)
+                        .child(s.hairline_h())
                         .child(timeline),
                 ),
         )

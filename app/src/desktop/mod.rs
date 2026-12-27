@@ -415,16 +415,19 @@ impl Render for Desktop {
         }
         let mut s = Skin::new(&self.prefs, window);
         if self.settings.background.is_some() {
-            s.panel = s.panel.opacity(0.89);
-            s.raised = s.raised.opacity(0.86);
+            s = s.with_wallpaper();
         }
+        shell::sync_tip_theme(s, cx);
         self.skin = s;
         let viewport = window.viewport_size();
         self.size = size(
             f32::from(viewport.width) / s.scale,
             f32::from(viewport.height) / s.scale,
         );
-        window.set_rem_size(s.p(16.));
+        let rem = s.p(16.);
+        if window.rem_size() != rem {
+            window.set_rem_size(rem);
+        }
         let content = match self.page {
             Page::Monitor => self.monitor(window.scale_factor(), cx).into_any_element(),
             Page::Pd => self.pd_view(cx).into_any_element(),

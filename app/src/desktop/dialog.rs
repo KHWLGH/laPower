@@ -197,10 +197,12 @@ impl Desktop {
                     ];
                     for (name, value) in identity {
                         body = body.child(
-                            row()
-                                .justify_between()
-                                .child(s.label(name))
-                                .child(div().font_family(self.mono()).child(value)),
+                            row().justify_between().child(s.label(name)).child(
+                                div()
+                                    .font_family(self.mono())
+                                    .font_features(tabular_features())
+                                    .child(value),
+                            ),
                         );
                     }
                     body = body.child(s.label(self.t(if device.family == DeviceFamily::Km003c {
@@ -408,7 +410,11 @@ impl Desktop {
                         row()
                             .reveal_on_tab(&self.form.scroll)
                             .gap(s.p(8.))
-                            .child(s.label(time).font_family(self.mono()))
+                            .child(
+                                s.label(time)
+                                    .font_family(self.mono())
+                                    .font_features(tabular_features()),
+                            )
                             .child(
                                 s.button(("rename", index), "", label.clone(), Kind::Flat)
                                     .min_w_0()
@@ -532,10 +538,10 @@ impl Desktop {
             .track_focus(&self.dialog_focus)
             .w(s.p(width.min(self.size.width - 24.)))
             .max_h(max_height)
-            .bg(s.surface)
+            .bg(s.raised)
             .border_1()
-            .border_color(s.line)
-            .rounded(s.p(if popup { 11. } else { 15. }))
+            .border_color(s.line_strong)
+            .rounded(s.p(if popup { 8. } else { 10. }))
             .shadow_lg()
             .occlude()
             .when(popup, |frame| {
@@ -545,22 +551,22 @@ impl Desktop {
                 frame.child(
                     row()
                         .h(s.p(if self.size.height < 440. {
-                            38.
+                            34.
                         } else if popup {
-                            44.
+                            38.
                         } else {
-                            54.
+                            44.
                         }))
                         .flex_none()
                         .justify_between()
-                        .pl(s.p(17.))
-                        .pr(s.p(9.))
+                        .pl(s.p(14.))
+                        .pr(s.p(8.))
                         .border_b_1()
-                        .border_color(s.grid)
+                        .border_color(s.line)
                         .child(s.heading(self.t(title)).text_size(s.p(if popup {
-                            14.
+                            13.
                         } else {
-                            16.
+                            14.5
                         })))
                         .child(
                             s.button("dismiss", "dismiss", "", Kind::Flat)
@@ -577,16 +583,16 @@ impl Desktop {
                     .px(s.p(if font {
                         8.
                     } else if popup {
-                        15.
+                        13.
                     } else {
-                        20.
+                        16.
                     }))
                     .py(s.p(if font || self.size.height < 440. {
                         8.
                     } else if popup {
-                        15.
+                        12.
                     } else {
-                        20.
+                        16.
                     }))
                     .child(body),
             )
@@ -597,11 +603,11 @@ impl Desktop {
                 row()
                     .justify_end()
                     .flex_none()
-                    .px(s.p(17.))
-                    .py(s.p(if self.size.height < 440. { 8. } else { 12. }))
+                    .px(s.p(14.))
+                    .py(s.p(if self.size.height < 440. { 7. } else { 10. }))
                     .border_t_1()
-                    .border_color(s.grid)
-                    .gap(s.p(8.))
+                    .border_color(s.line)
+                    .gap(s.p(6.))
                     .when(panel == Display, |b| {
                         b.child(
                             s.button(
@@ -645,7 +651,7 @@ impl Desktop {
                 div()
                     .absolute()
                     .size_full()
-                    .bg(rgb(0x080f24).opacity(if s.dark { 0.58 } else { 0.32 }))
+                    .bg(rgb(0x000000).opacity(if s.dark { 0.56 } else { 0.24 }))
                     .occlude()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -780,7 +786,7 @@ impl Desktop {
             .chain(Skin::palette(&defaults, true).colors)
             .chain(
                 [
-                    0x14223a, 0x586780, 0xa1adbf, 0xe3e9f5, 0xd33135, 0xff7132, 0x4854d6, 0x16ab6d,
+                    0x18181b, 0x63636b, 0x96969e, 0xececef, 0xdc2626, 0xe5a00d, 0x1b60cc, 0x15803d,
                 ]
                 .map(|n| Hsla::from(rgb(n))),
             )
@@ -842,8 +848,8 @@ impl Desktop {
                 .when(color.is_none(), |b| b.border_color(s.danger))
                 .child(
                     div()
-                        .size(s.p(20.))
-                        .rounded(s.p(5.))
+                        .size(s.p(18.))
+                        .rounded(s.p(4.))
                         .bg(color.unwrap_or(s.colors[i])),
                 )
                 .on_popup(cx, move |this, anchor, cx| {

@@ -10,13 +10,7 @@ use crate::updates::{self, ProjectPage, UpdateStatus};
 use shell::SHORTCUTS;
 use std::sync::LazyLock;
 
-const SECTION_ICONS: [&str; 5] = [
-    "settings",
-    "heart-pulse",
-    "options",
-    "arrow-clockwise",
-    "info",
-];
+const SECTION_ICONS: [&str; 5] = ["settings", "wave", "options", "arrow-clockwise", "info"];
 
 const SECTIONS: [&str; 5] = [
     "appearanceAndLanguage",
@@ -51,40 +45,68 @@ static LEGAL: LazyLock<Value> = LazyLock::new(|| {
 });
 
 impl Desktop {
-    fn section(&self, index: usize) -> Div {
+    fn section(&self, index: usize, card: Div) -> Div {
         let s = self.skin;
-        s.card().flex_none().min_w_0().mb(s.p(16.)).child(
-            row()
-                .h(s.p(51.))
-                .gap(s.p(9.))
-                .px(s.p(20.))
-                .border_b_1()
-                .border_color(s.grid)
-                .child(s.icon(SECTION_ICONS[index], 19.).text_color(s.hot))
-                .child(s.heading(self.t(SECTIONS[index])).text_size(s.p(16.))),
-        )
+        col()
+            .flex_none()
+            .w_full()
+            .max_w(s.p(720.))
+            .mx_auto()
+            .min_w_0()
+            .mb(s.p(22.))
+            .gap(s.p(7.))
+            .child(
+                div()
+                    .px(s.p(4.))
+                    .text_size(s.p(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(s.muted)
+                    .child(self.t(SECTIONS[index])),
+            )
+            .child(card)
+    }
+
+    fn group(&self, items: impl IntoIterator<Item = AnyElement>) -> Div {
+        let s = self.skin;
+        let mut card = s.card().flex_none();
+        let mut first = true;
+        for item in items {
+            if !first {
+                card = card.child(s.inset_divider());
+            }
+            first = false;
+            card = card.child(item);
+        }
+        card
     }
 
     pub(super) fn setting(&self, label: &str, hint: &str, control: impl IntoElement) -> Div {
         let s = self.skin;
         row()
             .reveal_on_tab(&self.settings.scroll)
-            .gap(s.p(if self.size.width < 620. { 8. } else { 20. }))
-            .px(s.p(20.))
-            .py(s.p(12.))
+            .justify_between()
+            .gap(s.p(if self.size.width < 620. { 8. } else { 16. }))
+            .px(s.p(14.))
+            .py(s.p(11.))
             .flex_none()
             .flex_wrap()
-            .border_b_1()
-            .border_color(s.grid)
             .child(
                 col()
                     .flex_1()
                     .min_w(s.p(160.))
-                    .gap(s.p(4.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(label)))
-                    .when(!hint.is_empty(), |b| b.child(s.label(self.t(hint)))),
+                    .gap(s.p(2.))
+                    .child(
+                        div()
+                            .text_size(s.p(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(s.ink)
+                            .child(self.t(label)),
+                    )
+                    .when(!hint.is_empty(), |b| {
+                        b.child(s.label(self.t(hint)).text_size(s.p(11.5)))
+                    }),
             )
-            .child(control)
+            .child(row().flex_none().justify_end().child(control))
     }
 
     fn switches(
@@ -96,7 +118,7 @@ impl Desktop {
         let s = self.skin;
         s.segments().children(options.iter().map(|&(value, label)| {
             let selected = self.prefs.text(key) == value;
-            s.segment(value, self.t(label), selected)
+            s.seg(value, self.t(label), selected)
                 .on_click(cx.listener(move |this, _, _, cx| this.set(key, value, cx)))
         }))
     }
@@ -121,7 +143,9 @@ impl Desktop {
             .unwrap_or(3);
         items[0] = format!("{} ({})", items[0], items[system]);
         self.select_button("language", items[selected].clone(), true)
-            .w(self.skin.p(296.))
+            .w(self
+                .skin
+                .p(if self.size.width < 620. { 216. } else { 256. }))
             .on_popup(cx, move |this, anchor, cx| {
                 this.show_menu(
                     "language",
@@ -140,16 +164,17 @@ impl Desktop {
         let s = self.skin;
         let value = self.slider_value(key);
         let (min, max, step) = numeric_bounds(key);
-        let adjust = |icon, text, direction: f64| {
+        let adjust = |icon: &'static str, direction: f64| {
             let next = (value + step * direction).clamp(min, max);
             s.button(
                 (SharedString::from(key), usize::from(direction > 0.)),
                 icon,
-                text,
+                "",
                 enabled(next != value, Kind::Flat),
             )
-            .w(s.p(28.))
-            .px(s.p(4.))
+            .w(s.p(24.))
+            .h(s.p(24.))
+            .px_0()
             .when(next != value, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| {
                     this.apply_number(key, next, cx);
@@ -160,19 +185,33 @@ impl Desktop {
             key,
             "backgroundOpacity" | "backgroundBlur" | "uiScalePercent"
         );
-        let number = self
-            .skin
-            .button(key, "", format!("{value} {unit}"), Kind::Plain)
-            .min_w(s.p(if show_slider { 76. } else { 94. }))
-            .font_family(self.mono())
+        let number = s
+            .button(key, "", "", Kind::Plain)
+            .h(s.p(26.))
+            .min_w(s.p(if show_slider { 66. } else { 82. }))
+            .px(s.p(8.))
+            .child(
+                row()
+                    .items_end()
+                    .gap(s.p(3.))
+                    .child(self.num(format!("{value}")).text_color(s.ink))
+                    .child(
+                        div()
+                            .text_size(s.p(11.))
+                            .text_color(s.muted)
+                            .pb(s.p(0.5))
+                            .child(unit),
+                    ),
+            )
             .flyout(Panel::Number(key), cx);
-        let row = row().gap(s.p(4.)).child(adjust("subtract", "", -1.));
+        let controls = row().gap(s.p(3.)).child(adjust("subtract", -1.));
         if show_slider {
-            row.child(self.slider(key, cx))
-                .child(adjust("", "+", 1.))
-                .child(number)
+            controls
+                .child(self.slider(key, cx))
+                .child(adjust("add", 1.))
+                .child(div().pl(s.p(4.)).child(number))
         } else {
-            row.child(number).child(adjust("", "+", 1.))
+            controls.child(number).child(adjust("add", 1.))
         }
     }
 
@@ -189,55 +228,130 @@ impl Desktop {
 
     fn font_preview(&self) -> Div {
         let s = self.skin;
-        let narrow = self.size.width < 640.;
-        let metrics = ["12.345", "2.500", "30.86"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, value)| {
-                row()
+        let stacked = self.size.width < 640.;
+        let samples = [
+            ("12.345", ["11.98", "12.21", "12.41"]),
+            ("2.500", ["0.42", "1.96", "2.68"]),
+            ("30.86", ["5.03", "23.93", "33.12"]),
+        ];
+        let stat_keys = ["minimum", "average", "maximum"];
+        let mut columns = div().flex().w_full().when(stacked, |b| b.flex_col());
+        for (i, (value, stats)) in samples.into_iter().enumerate() {
+            if i > 0 {
+                columns = columns.child(if stacked {
+                    div().flex_none().h(px(1.)).w_full().my(s.p(9.)).bg(s.grid)
+                } else {
+                    div()
+                        .flex_none()
+                        .w(px(1.))
+                        .mx(s.p(14.))
+                        .my(s.p(2.))
+                        .bg(s.grid)
+                });
+            }
+            let accent = s.colors[i];
+            let mut inline_stats = row().flex_wrap().gap_x(s.p(8.)).gap_y(s.p(2.));
+            for (n, stat_value) in stats.into_iter().enumerate() {
+                inline_stats = inline_stats.child(
+                    row()
+                        .gap(s.p(3.))
+                        .child(
+                            div()
+                                .text_size(s.p(10.))
+                                .text_color(s.faint)
+                                .child(self.t(stat_keys[n])),
+                        )
+                        .child(
+                            self.num(stat_value)
+                                .text_size(s.p(10.5))
+                                .text_color(s.muted),
+                        ),
+                );
+            }
+            columns = columns.child(
+                col()
                     .flex_1()
                     .min_w_0()
-                    .when(narrow, |b| b.flex_col().items_start())
-                    .px(s.p(if narrow { 7. } else { 12. }))
-                    .py(s.p(8.))
-                    .rounded(s.p(7.))
-                    .bg(s.colors[i].opacity(0.08))
-                    .child(s.label(self.t(LABELS[i])).text_color(s.colors[i]))
-                    .when(!narrow, |b| b.child(spacer()))
+                    .gap(s.p(4.))
+                    .child(
+                        row().gap(s.p(6.)).child(s.dot(accent)).child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(s.p(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(s.muted)
+                                .child(self.t(LABELS[i])),
+                        ),
+                    )
                     .child(
                         row()
-                            .gap(s.p(5.))
+                            .items_end()
+                            .gap(s.p(4.))
+                            .child(
+                                self.num(value)
+                                    .text_size(s.p(20.))
+                                    .line_height(s.p(22.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(s.ink),
+                            )
                             .child(
                                 div()
-                                    .text_size(s.p(if narrow { 14. } else { 18. }))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .font_family(self.mono())
-                                    .child(value),
-                            )
-                            .child(s.label(UNITS[i])),
+                                    .text_size(s.p(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(s.muted)
+                                    .pb(s.p(1.5))
+                                    .child(UNITS[i]),
+                            ),
                     )
-            });
-        col()
-            .flex_none()
-            .gap(s.p(8.))
-            .mx(s.p(20.))
-            .my(s.p(10.))
-            .child(row().gap(s.p(8.)).children(metrics))
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap(s.p(6.))
-                    .child(s.label(format!("laPower  ·  {}", self.t("fontPreviewUi"))))
-                    .child(spacer())
-                    .child(s.label(self.t("fontPreviewCaption"))),
-            )
+                    .child(div().pt(s.p(2.)).child(inline_stats)),
+            );
+        }
+        div().flex_none().px(s.p(14.)).py(s.p(12.)).child(
+            col()
+                .w_full()
+                .gap(s.p(10.))
+                .px(s.p(14.))
+                .py(s.p(12.))
+                .rounded(s.p(6.))
+                .bg(s.plot_bg)
+                .border_1()
+                .border_color(s.line)
+                .child(columns)
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(s.p(6.))
+                        .pt(s.p(8.))
+                        .border_t_1()
+                        .border_color(s.grid)
+                        .child(
+                            row()
+                                .gap(s.p(6.))
+                                .child(
+                                    div()
+                                        .text_size(s.p(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(s.ink)
+                                        .child("laPower"),
+                                )
+                                .child(div().text_size(s.p(11.5)).text_color(s.faint).child("·"))
+                                .child(s.label(self.t("fontPreviewUi")).text_size(s.p(11.5))),
+                        )
+                        .child(spacer())
+                        .child(
+                            s.label(self.t("fontPreviewCaption"))
+                                .text_size(s.p(11.5))
+                                .text_color(s.faint),
+                        ),
+                ),
+        )
     }
 
     fn appearance_settings(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let mut page = self
-            .section(0)
-            .child(self.setting(
+        let mut items = vec![
+            self.setting(
                 "theme",
                 "followSystemAppearance",
                 self.switches(
@@ -249,8 +363,11 @@ impl Desktop {
                     ],
                     cx,
                 ),
-            ))
-            .child(self.setting("language", "languageHint", self.language_selector(cx)));
+            )
+            .into_any_element(),
+            self.setting("language", "languageHint", self.language_selector(cx))
+                .into_any_element(),
+        ];
         for (key, label) in match self.prefs.locale {
             "ja" => [("jaFont", "cjkFont"), ("latinFont", "latinFont")],
             "en" => [("enUiFont", "cjkFont"), ("enMonoFont", "latinFont")],
@@ -271,7 +388,7 @@ impl Desktop {
             } else {
                 family.to_owned()
             };
-            page = page.child(
+            items.push(
                 self.setting(
                     label,
                     &format!("{label}Hint"),
@@ -279,7 +396,7 @@ impl Desktop {
                         .gap(s.p(6.))
                         .child(
                             self.select_button(key, text.clone(), true)
-                                .w(s.p(256.))
+                                .w(s.p(if self.size.width < 620. { 182. } else { 222. }))
                                 .tooltip(shell::tip(text))
                                 .on_popup(cx, move |this, bounds, cx| {
                                     this.load_fonts(cx);
@@ -298,73 +415,76 @@ impl Desktop {
                                 b.on_click(cx.listener(move |this, _, _, cx| this.set(key, "", cx)))
                             }),
                         ),
-                ),
+                )
+                .into_any_element(),
             );
         }
-        page.child(self.font_preview())
-            .child(
-                self.setting(
-                    "customBackground",
-                    "customBackgroundHint",
-                    row()
-                        .gap(s.p(6.))
-                        .flex_wrap()
-                        .when_some(self.settings.background.clone(), |row, image| {
-                            row.child(
-                                img(image)
-                                    .w(s.p(56.))
-                                    .h(s.p(34.))
-                                    .rounded(s.p(6.))
-                                    .object_fit(ObjectFit::Cover),
-                            )
-                        })
-                        .child(
-                            s.button(
-                                "choose-bg",
-                                "",
-                                self.t("chooseBackground"),
-                                enabled(!self.settings.background_busy, Kind::Plain),
-                            )
-                            .when(
-                                !self.settings.background_busy,
-                                |b| {
-                                    b.on_click(
-                                        cx.listener(|this, _, _, cx| this.choose_background(cx)),
-                                    )
-                                },
-                            ),
+        items.extend([
+            self.font_preview().into_any_element(),
+            self.setting(
+                "customBackground",
+                "customBackgroundHint",
+                row()
+                    .gap(s.p(6.))
+                    .flex_wrap()
+                    .when_some(self.settings.background.clone(), |row, image| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .w(s.p(50.))
+                                .h(s.p(28.))
+                                .rounded(s.p(5.))
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(s.line_strong)
+                                .child(img(image).size_full().object_fit(ObjectFit::Cover)),
                         )
-                        .when(self.settings.background.is_some(), |row| {
-                            row.child(
-                                s.button("clear-bg", "", self.t("restoreBackground"), Kind::Flat)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.clear_background(cx)),
-                                    ),
-                            )
+                    })
+                    .child(
+                        s.button(
+                            "choose-bg",
+                            "",
+                            self.t("chooseBackground"),
+                            enabled(!self.settings.background_busy, Kind::Plain),
+                        )
+                        .when(!self.settings.background_busy, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| this.choose_background(cx)))
                         }),
-                ),
+                    )
+                    .when(self.settings.background.is_some(), |row| {
+                        row.child(
+                            s.button("clear-bg", "", self.t("restoreBackground"), Kind::Flat)
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_background(cx))),
+                        )
+                    }),
             )
-            .child(self.setting(
+            .into_any_element(),
+            self.setting(
                 "backgroundOpacity",
                 "backgroundOpacityHint",
                 self.stepper("backgroundOpacity", "%", cx),
-            ))
-            .child(self.setting(
+            )
+            .into_any_element(),
+            self.setting(
                 "backgroundBlur",
                 "backgroundBlurHint",
                 self.stepper("backgroundBlur", "px", cx),
-            ))
-            .child(self.setting(
+            )
+            .into_any_element(),
+            self.setting(
                 "uiScale",
                 "uiScaleHint",
                 self.stepper("uiScalePercent", "%", cx),
-            ))
+            )
+            .into_any_element(),
+        ]);
+        self.section(0, self.group(items))
     }
 
     fn recording_settings(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let mut page = self.section(1).child(
-            self.setting(
+        let mut items = vec![self
+            .setting(
                 "headroom",
                 "headroomHint",
                 row()
@@ -378,31 +498,48 @@ impl Desktop {
                     .when(self.prefs.text("chartHeadroomMode") == "custom", |b| {
                         b.child(self.stepper("chartHeadroomPercent", "%", cx))
                     }),
-            ),
-        );
+            )
+            .into_any_element()];
         for (key, hint) in [
             ("chartAutoLineWidth", ""),
             ("signedCurrent", "signedCurrentHint"),
             ("immediateMarker", "immediateMarkerHint"),
             ("useSystemTime", "useSystemTimeHint"),
         ] {
-            page = page.child(self.setting(key, hint, self.flag(key, "", cx)));
+            items.push(
+                self.setting(key, hint, self.flag(key, "", cx))
+                    .into_any_element(),
+            );
         }
         let points = crate::recording::point_limit(self.prefs.limit());
         let expected = shell::duration(points as f64 * self.prefs.rate() as f64 / 1000.);
-        page.child(self.setting(
-            "recordLimit",
-            "recordLimitTitle",
-            self.stepper("recordLimitMb", "MB", cx),
-        ))
-        .child(
-            s.label(format!(
-                "{}   ·   {}   ·   {expected}",
-                self.t("points").replace("{count}", &points.to_string()),
-                shell::frequency(self.prefs.rate())
-            ))
-            .px(s.p(18.))
-            .py(s.p(10.)),
+        items.push(
+            self.setting(
+                "recordLimit",
+                "recordLimitTitle",
+                self.stepper("recordLimitMb", "MB", cx),
+            )
+            .into_any_element(),
+        );
+        self.section(1, self.group(items)).child(
+            row()
+                .flex_wrap()
+                .gap(s.p(6.))
+                .px(s.p(4.))
+                .text_size(s.p(11.5))
+                .child(
+                    div()
+                        .font_features(tabular_features())
+                        .text_color(s.muted)
+                        .child(self.t("points").replace("{count}", &points.to_string())),
+                )
+                .child(div().text_color(s.faint).child("·"))
+                .child(
+                    self.num(shell::frequency(self.prefs.rate()))
+                        .text_color(s.muted),
+                )
+                .child(div().text_color(s.faint).child("·"))
+                .child(self.num(expected).text_color(s.muted)),
         )
     }
 
@@ -433,16 +570,15 @@ impl Desktop {
 
     fn shortcut_settings(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let mut page = self
-            .section(2)
-            .child(s.label(self.t("shortcutHelp")).p(s.p(16.)));
         let defaults = &preferences::DEFAULTS["shortcuts"];
+        let mut items = Vec::with_capacity(SHORTCUTS.len() + 1);
         for (id, label) in SHORTCUTS {
             let binding = self.prefs.values["shortcuts"][id]
                 .as_str()
                 .unwrap_or_default();
             let default = defaults[id].as_str().unwrap_or_default();
-            let text = if binding.is_empty() {
+            let bound = !binding.is_empty();
+            let text = if !bound {
                 self.t("shortcutUnbound")
             } else {
                 binding.replace(
@@ -454,15 +590,19 @@ impl Desktop {
                     },
                 )
             };
-            page = page.child(
+            items.push(
                 self.setting(
                     label,
                     "",
                     row()
-                        .gap(s.p(7.))
+                        .gap(s.p(6.))
                         .child(
                             s.button(id, "", text, Kind::Plain)
-                                .min_w(s.p(138.))
+                                .min_w(s.p(122.))
+                                .when(bound, |b| {
+                                    b.font_family(self.mono()).font_features(tabular_features())
+                                })
+                                .when(!bound, |b| b.text_color(s.muted))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open(Panel::Shortcut(id), cx)
                                 })),
@@ -481,70 +621,92 @@ impl Desktop {
                                 )
                             }),
                         ),
-                ),
+                )
+                .into_any_element(),
             );
         }
         let modified = &self.prefs.values["shortcuts"] != defaults;
-        page.child(
-            s.button(
-                "reset-keys",
-                "",
-                self.t("shortcutRestoreAll"),
-                enabled(modified, Kind::Flat),
-            )
-            .reveal_on_tab(&self.settings.scroll)
-            .when(modified, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| {
-                    this.set("shortcuts", defaults.clone(), cx);
-                }))
-            }),
+        items.push(
+            row()
+                .reveal_on_tab(&self.settings.scroll)
+                .justify_end()
+                .px(s.p(14.))
+                .py(s.p(9.))
+                .child(
+                    s.button(
+                        "reset-keys",
+                        "arrow-clockwise",
+                        self.t("shortcutRestoreAll"),
+                        enabled(modified, Kind::Flat),
+                    )
+                    .when(modified, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.set("shortcuts", defaults.clone(), cx);
+                        }))
+                    }),
+                )
+                .into_any_element(),
+        );
+        self.section(2, self.group(items)).child(
+            s.label(self.t("shortcutHelp"))
+                .text_size(s.p(11.5))
+                .px(s.p(4.)),
         )
     }
 
     fn recovery_settings(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let count = self.files.recovery_count();
-        self.section(3)
-            .child(
-                self.setting(
-                    "keepRecovery",
-                    "keepRecoveryHint",
-                    s.toggle("keep", "", self.prefs.flag("recordingTempSpool"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let on = !this.prefs.flag("recordingTempSpool");
-                            this.set("recordingTempSpool", on, cx);
-                            if on && this.recording {
-                                this.start_spool();
-                                this.refresh_snapshot(cx);
-                                this.spool(true, cx);
-                            }
-                            if !on {
-                                this.discard_spool(cx);
-                            }
-                        })),
-                ),
+        let mut items = vec![self
+            .setting(
+                "keepRecovery",
+                "keepRecoveryHint",
+                s.toggle("keep", "", self.prefs.flag("recordingTempSpool"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let on = !this.prefs.flag("recordingTempSpool");
+                        this.set("recordingTempSpool", on, cx);
+                        if on && this.recording {
+                            this.start_spool();
+                            this.refresh_snapshot(cx);
+                            this.spool(true, cx);
+                        }
+                        if !on {
+                            this.discard_spool(cx);
+                        }
+                    })),
             )
-            .when(count > 0, |b| {
-                b.child(
-                    s.button(
-                        "recover",
-                        "",
-                        self.t("recoveryFound")
-                            .replace("{count}", &count.to_string()),
-                        Kind::Plain,
-                    )
+            .into_any_element()];
+        if count > 0 {
+            items.push(
+                row()
                     .reveal_on_tab(&self.settings.scroll)
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Recovery, cx))),
-                )
-            })
-            .child(
-                self.setting(
-                    "resetAll",
-                    "resetSettingsHint",
-                    s.button("reset-settings", "", self.t("reset"), Kind::Danger)
-                        .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Reset, cx))),
-                ),
+                    .gap(s.p(8.))
+                    .px(s.p(14.))
+                    .py(s.p(10.))
+                    .child(s.dot(s.warn))
+                    .child(
+                        s.button(
+                            "recover",
+                            "arrow-clockwise",
+                            self.t("recoveryFound")
+                                .replace("{count}", &count.to_string()),
+                            Kind::Plain,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Recovery, cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        items.push(
+            self.setting(
+                "resetAll",
+                "resetSettingsHint",
+                s.button("reset-settings", "", self.t("reset"), Kind::Danger)
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Reset, cx))),
             )
+            .into_any_element(),
+        );
+        self.section(3, self.group(items))
     }
 
     pub(super) fn reset_settings(&mut self, cx: &mut Context<Self>) {
@@ -660,33 +822,54 @@ impl Desktop {
             };
             buttons = buttons.child(s.label(status));
         }
-        self.section(4).child(
-            col()
-                .p(s.p(18.))
-                .gap(s.p(13.))
-                .child(
-                    row()
-                        .gap(s.p(13.))
-                        .child(img(shell::APP_ICON.clone()).size(s.p(48.)).flex_none())
-                        .child(
-                            col()
-                                .gap(s.p(3.))
-                                .child(
-                                    row()
-                                        .gap(s.p(9.))
-                                        .child(s.heading("laPower").text_size(s.p(21.)))
-                                        .child(s.badge(env!("CARGO_PKG_VERSION"), s.hot))
-                                        .child(s.label("GPUI")),
-                                )
-                                .child(s.label(self.t("aboutDescription"))),
-                        ),
-                )
-                .child(buttons)
-                .child(s.label("Copyright (C) 2026 KHWLGH   ·   GPL-3.0-only"))
-                .children(
-                    ["aboutOwnership", "aboutProtocolLicenses", "aboutGplNotice"]
-                        .map(|k| s.label(self.t(k))),
-                ),
+        self.section(
+            4,
+            self.group([
+                col()
+                    .p(s.p(16.))
+                    .gap(s.p(12.))
+                    .child(
+                        row()
+                            .gap(s.p(12.))
+                            .child(img(shell::APP_ICON.clone()).size(s.p(44.)).flex_none())
+                            .child(
+                                col()
+                                    .gap(s.p(2.))
+                                    .child(
+                                        row()
+                                            .gap(s.p(8.))
+                                            .child(s.heading("laPower").text_size(s.p(17.)))
+                                            .child(
+                                                s.badge(env!("CARGO_PKG_VERSION"), s.muted)
+                                                    .font_family(self.mono())
+                                                    .font_features(tabular_features()),
+                                            )
+                                            .child(
+                                                s.label("GPUI")
+                                                    .text_size(s.p(11.5))
+                                                    .text_color(s.faint),
+                                            ),
+                                    )
+                                    .child(s.label(self.t("aboutDescription")).text_size(s.p(12.))),
+                            ),
+                    )
+                    .child(buttons)
+                    .into_any_element(),
+                col()
+                    .px(s.p(16.))
+                    .py(s.p(12.))
+                    .gap(s.p(4.))
+                    .child(
+                        s.label("Copyright (C) 2026 KHWLGH  ·  GPL-3.0-only")
+                            .text_size(s.p(11.5))
+                            .text_color(s.ink),
+                    )
+                    .children(
+                        ["aboutOwnership", "aboutProtocolLicenses", "aboutGplNotice"]
+                            .map(|k| s.label(self.t(k)).text_size(s.p(11.5))),
+                    )
+                    .into_any_element(),
+            ]),
         )
     }
 
@@ -710,26 +893,30 @@ impl Desktop {
             } else {
                 680.
             };
+        let active_bg = if s.dark { s.surface } else { s.hover };
         let mut nav = div()
             .id("settings-nav")
             .flex()
             .flex_none()
-            .gap(s.p(4.))
+            .bg(s.chrome)
+            .gap(s.p(2.))
             .when(vertical, |b| {
                 b.flex_col()
-                    .w(s.p(228.))
+                    .w(s.p(208.))
                     .h_full()
-                    .px(s.p(16.))
-                    .pt(s.p(23.))
-                    .child(
-                        s.heading(self.t("settings"))
-                            .text_size(s.p(20.))
-                            .ml(s.p(11.))
-                            .mb(s.p(14.)),
-                    )
+                    .px(s.p(10.))
+                    .py(s.p(14.))
+                    .border_r_1()
+                    .border_color(s.line)
+                    .child(s.section_label(self.t("settings")).px(s.p(10.)).mb(s.p(6.)))
             })
             .when(!vertical, |b| {
-                b.w_full().px(s.p(12.)).pt(s.p(12.)).overflow_x_scroll()
+                b.w_full()
+                    .px(s.p(10.))
+                    .py(s.p(6.))
+                    .border_b_1()
+                    .border_color(s.line)
+                    .overflow_x_scroll()
             });
         for (i, key) in SECTIONS.iter().enumerate() {
             let selected = self.settings.active == i;
@@ -739,29 +926,48 @@ impl Desktop {
                 String::new()
             };
             nav = nav.child(
-                s.button(
-                    *key,
-                    SECTION_ICONS[i],
-                    name,
-                    if selected { Kind::Selected } else { Kind::Flat },
-                )
-                .h(s.p(if vertical { 39. } else { 33. }))
-                .gap(s.p(9.))
-                .when(vertical, |b| b.justify_start())
-                .when(selected, |b| {
-                    b.bg(s.raised).shadow_sm().font_weight(FontWeight::SEMIBOLD)
-                })
-                .tooltip(shell::tip(self.t(key)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let scroll = &this.settings.scroll;
-                    if let (Some(first), Some(section)) =
-                        (scroll.bounds_for_item(0), scroll.bounds_for_item(i))
-                    {
-                        scroll.set_offset(point(px(0.), first.top() - section.top()));
-                    }
-                    this.settings.active = i;
-                    cx.notify();
-                })),
+                row()
+                    .id(*key)
+                    .flex_none()
+                    .h(s.p(if vertical { 31. } else { 28. }))
+                    .px(s.p(if name.is_empty() { 7. } else { 10. }))
+                    .gap(s.p(8.))
+                    .rounded(s.p(6.))
+                    .cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .text_size(s.p(12.5))
+                    .text_color(if selected { s.ink } else { s.muted })
+                    .font_weight(if selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .whitespace_nowrap()
+                    .when(vertical, |b| b.w_full().justify_start())
+                    .when(!vertical, |b| b.justify_center())
+                    .when(selected, |b| b.bg(active_bg))
+                    .when(!selected, |b| {
+                        b.hover(move |b| b.bg(s.hover.opacity(0.65)).text_color(s.ink))
+                    })
+                    .focus_visible(move |b| b.bg(s.tint).text_color(s.hot))
+                    .child(s.icon(SECTION_ICONS[i], 14.).text_color(if selected {
+                        s.ink
+                    } else {
+                        s.muted
+                    }))
+                    .when(!name.is_empty(), |b| b.child(name))
+                    .tooltip(shell::tip(self.t(key)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let scroll = &this.settings.scroll;
+                        if let (Some(first), Some(section)) =
+                            (scroll.bounds_for_item(0), scroll.bounds_for_item(i))
+                        {
+                            scroll.set_offset(point(px(0.), first.top() - section.top()));
+                        }
+                        this.settings.active = i;
+                        cx.notify();
+                    })),
             );
         }
         div()
@@ -778,9 +984,8 @@ impl Desktop {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.settings.scroll)
-                    .when(vertical, |b| b.pl(s.p(4.)).pr(s.p(22.)))
-                    .when(!vertical, |b| b.px(s.p(12.)))
-                    .py(s.p(if vertical { 18. } else { 12. }))
+                    .px(s.p(if vertical { 24. } else { 12. }))
+                    .py(s.p(if vertical { 20. } else { 12. }))
                     .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
                         if event.keystroke.key == "tab" {
                             this.sync_settings_nav();
@@ -916,10 +1121,10 @@ impl Desktop {
             .map(|anchor| self.popup_height(anchor))
             .unwrap_or(s.p(self.size.height));
         let height = s
-            .p(count as f32 * 32.)
-            .min(s.p(344.))
+            .p(count as f32 * 28.)
+            .min(s.p(336.))
             .min(available - s.p(58.))
-            .max(s.p(32.));
+            .max(s.p(28.));
         page.child(
             uniform_list(
                 "fonts",
@@ -937,12 +1142,14 @@ impl Desktop {
                             let selected = this.prefs.text(key) == family;
                             row()
                                 .id(("font", i))
-                                .h(s.p(32.))
+                                .h(s.p(28.))
                                 .w_full()
-                                .px(s.p(10.))
-                                .rounded(s.p(6.))
+                                .px(s.p(8.))
+                                .rounded(s.p(4.))
+                                .text_size(s.p(12.5))
+                                .text_color(if selected { s.hot } else { s.ink })
                                 .cursor_pointer()
-                                .when(i == this.settings.font_cursor, |b| b.bg(s.tint))
+                                .when(i == this.settings.font_cursor, |b| b.bg(s.hover))
                                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                     if *hovered && i != this.settings.font_cursor {
                                         this.settings.font_cursor = i;
@@ -1048,10 +1255,12 @@ impl Desktop {
                         .overflow_y_scroll()
                         .track_scroll(scroll)
                         .h(s.p((self.size.height - 180.).clamp(64., 530.)))
-                        .mt(s.p(8.))
+                        .mt(s.p(6.))
                         .p(s.p(12.))
-                        .bg(s.panel)
-                        .rounded(s.p(8.))
+                        .bg(s.plot_bg)
+                        .border_1()
+                        .border_color(s.line)
+                        .rounded(s.p(6.))
                         .font_family(mono)
                         .text_size(s.p(12.))
                         .child(text.to_owned()),

@@ -36,17 +36,18 @@ impl Reports {
 }
 
 fn palette(prefs: &Preferences, theme: Theme) -> VideoPalette {
-    let s = Skin::palette(prefs, theme == Theme::Dark);
-    let hex = |c: Hsla| format!("#{:06x}", u32::from(c.to_rgb()) >> 8);
+    let dark = theme == Theme::Dark;
+    let s = Skin::palette(prefs, dark);
+    let hex = |c: Hsla| color_hex(c).to_ascii_lowercase();
     VideoPalette {
-        background: hex(s.bg),
+        background: hex(if dark { s.plot_bg } else { s.bg }),
         card: hex(s.panel),
-        ink: hex(s.text),
+        ink: hex(s.ink),
         muted: hex(s.muted),
-        border: hex(s.line),
+        border: hex(blend_over(s.line, s.panel)),
         accent: hex(s.hot),
-        soft: hex(s.hover),
-        energy: hex(s.good),
+        soft: hex(blend_over(s.tint, s.panel)),
+        energy: hex(s.ok),
         series: std::array::from_fn(|i| hex(s.colors[i])),
     }
 }
@@ -121,6 +122,20 @@ impl Desktop {
         cx.notify();
     }
 
+    fn report_card(&self, rows: impl IntoIterator<Item = AnyElement>) -> Div {
+        let s = self.skin;
+        let mut card = s.card().flex_none();
+        let mut first = true;
+        for item in rows {
+            if !first {
+                card = card.child(s.inset_divider());
+            }
+            first = false;
+            card = card.child(item);
+        }
+        card
+    }
+
     fn report_row(
         &self,
         key: &'static str,
@@ -140,37 +155,89 @@ impl Desktop {
         row()
             .reveal_on_tab(&self.form.scroll)
             .gap(s.p(8.))
+            .px(s.p(14.))
+            .py(s.p(9.))
             .flex_wrap()
             .justify_between()
-            .child(self.t(key))
-            .child(self.select_button(key, label, true).w(s.p(236.)).on_popup(
-                cx,
-                move |this, anchor, cx| {
-                    let labels = options.iter().map(|(name, _)| name.clone());
-                    let values = options.iter().map(|(_, value)| *value).collect::<Vec<_>>();
-                    this.show_menu(
-                        key,
-                        anchor,
-                        labels,
-                        Some(selected),
-                        cx,
-                        move |this, index, cx| {
-                            this.set_report_options(values[index], cx);
-                        },
-                    );
-                },
-            ))
+            .child(
+                div()
+                    .text_size(s.p(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(s.ink)
+                    .child(self.t(key)),
+            )
+            .child(
+                self.select_button(key, label, true)
+                    .w(s.p(if self.size.width < 520. { 188. } else { 232. }))
+                    .on_popup(cx, move |this, anchor, cx| {
+                        let labels = options.iter().map(|(name, _)| name.clone());
+                        let values = options.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+                        this.show_menu(
+                            key,
+                            anchor,
+                            labels,
+                            Some(selected),
+                            cx,
+                            move |this, index, cx| {
+                                this.set_report_options(values[index], cx);
+                            },
+                        );
+                    }),
+            )
+    }
+
+    fn report_segments(
+        &self,
+        key: &'static str,
+        choices: &[(&'static str, VideoOptions)],
+        tabular: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let s = self.skin;
+        row()
+            .reveal_on_tab(&self.form.scroll)
+            .gap(s.p(8.))
+            .px(s.p(14.))
+            .py(s.p(9.))
+            .flex_wrap()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(s.p(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(s.ink)
+                    .child(self.t(key)),
+            )
+            .child(s.segments().children(choices.iter().map(|&(name, option)| {
+                let selected = self.reports.options == Some(option);
+                s.seg(name, self.t(name), selected)
+                    .when(tabular, |b| {
+                        b.font_family(self.mono()).font_features(tabular_features())
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_report_options(option, cx);
+                    }))
+            })))
     }
 
     pub(super) fn report_options(&mut self, protocol: bool, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let mut form = col().gap(s.p(10.)).flex_none();
+        let mut form = col().gap(s.p(12.)).flex_none();
         if self.reports.preparing {
-            return form.child(self.t(if protocol {
-                "protocolReportSaving"
-            } else {
-                "videoProcessing"
-            }));
+            return form.child(
+                s.card()
+                    .p(s.p(14.))
+                    .child(
+                        row()
+                            .gap(s.p(8.))
+                            .child(s.dot(s.hot))
+                            .child(self.t(if protocol {
+                                "protocolReportSaving"
+                            } else {
+                                "videoProcessing"
+                            })),
+                    ),
+            );
         }
         if let Some(job) = self
             .reports
@@ -179,59 +246,107 @@ impl Desktop {
             .filter(|job| job.state.is_active())
         {
             let id = job.id.clone();
-            return form
-                .child(
-                    s.heading(
-                        self.t("videoGenerating")
-                            .replace("{percent}", &format!("{:.0}", job.progress * 100.)),
-                    ),
-                )
-                .when_some(job.encoder.clone(), |b, value| {
-                    b.child(s.label(self.t("videoAcceleration").replace("{encoder}", &value)))
-                })
-                .when_some(job.fallback.clone(), |b, value| {
-                    b.child(s.label(self.t("videoHardwareFallback").replace("{detail}", &value)))
-                })
-                .child(
-                    s.button(
-                        "cancel-job",
-                        "",
-                        self.t("videoCancelEncoding"),
-                        Kind::Danger,
+            let pct = (job.progress.clamp(0., 1.) * 100.).round();
+            return form.child(
+                s.card()
+                    .p(s.p(14.))
+                    .gap(s.p(10.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap(s.p(8.))
+                            .child(
+                                s.heading(
+                                    self.t("videoGenerating")
+                                        .replace("{percent}", &format!("{pct:.0}")),
+                                ),
+                            )
+                            .child(
+                                self.num(format!("{pct:.0}%"))
+                                    .text_size(s.p(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(s.muted),
+                            ),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(e) = this.backend.video_exports.cancel(&id) {
-                            this.alert(this.prefs.error(&e), cx);
-                        }
-                    })),
-                );
+                    .child(
+                        div()
+                            .w_full()
+                            .h(s.p(5.))
+                            .rounded_full()
+                            .overflow_hidden()
+                            .bg(s.bg)
+                            .border_1()
+                            .border_color(s.line)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(job.progress.clamp(0., 1.) as f32))
+                                    .rounded_full()
+                                    .bg(s.hot),
+                            ),
+                    )
+                    .when_some(job.encoder.clone(), |b, value| {
+                        b.child(
+                            s.label(self.t("videoAcceleration").replace("{encoder}", &value))
+                                .text_size(s.p(11.5)),
+                        )
+                    })
+                    .when_some(job.fallback.clone(), |b, value| {
+                        b.child(
+                            s.label(self.t("videoHardwareFallback").replace("{detail}", &value))
+                                .text_size(s.p(11.5))
+                                .text_color(s.warn),
+                        )
+                    })
+                    .child(
+                        row().justify_end().child(
+                            s.button(
+                                "cancel-job",
+                                "",
+                                self.t("videoCancelEncoding"),
+                                Kind::Danger,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Err(e) = this.backend.video_exports.cancel(&id) {
+                                        this.alert(this.prefs.error(&e), cx);
+                                    }
+                                },
+                            )),
+                        ),
+                    ),
+            );
         }
         let Some(o) = self.reports.options else {
             return form;
         };
         let image = o.report_type == ReportType::Image;
         let mut available = image;
+        let mut main_rows = Vec::new();
         if !protocol {
-            form = form.child(self.report_row(
-                "reportType",
-                &[
-                    (
-                        "reportImage",
-                        VideoOptions {
-                            report_type: ReportType::Image,
-                            ..o
-                        },
-                    ),
-                    (
-                        "reportVideo",
-                        VideoOptions {
-                            report_type: ReportType::Video,
-                            ..o
-                        },
-                    ),
-                ],
-                cx,
-            ));
+            main_rows.push(
+                self.report_row(
+                    "reportType",
+                    &[
+                        (
+                            "reportImage",
+                            VideoOptions {
+                                report_type: ReportType::Image,
+                                ..o
+                            },
+                        ),
+                        (
+                            "reportVideo",
+                            VideoOptions {
+                                report_type: ReportType::Video,
+                                ..o
+                            },
+                        ),
+                    ],
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
         let resolutions = ["720p", "1080p", "1440p", "4K"]
             .into_iter()
@@ -239,9 +354,12 @@ impl Desktop {
             .skip(usize::from(protocol))
             .map(|(label, (width, height))| (label, VideoOptions { width, height, ..o }))
             .collect::<Vec<_>>();
-        form = form
-            .child(self.report_row("videoResolution", &resolutions, cx))
-            .child(self.report_row(
+        main_rows.push(
+            self.report_row("videoResolution", &resolutions, cx)
+                .into_any_element(),
+        );
+        main_rows.push(
+            self.report_segments(
                 "videoTheme",
                 &[
                     (
@@ -259,44 +377,57 @@ impl Desktop {
                         },
                     ),
                 ],
+                false,
                 cx,
-            ));
+            )
+            .into_any_element(),
+        );
         if protocol {
-            form = form.child(s.label(self.t("protocolReportDescription")));
+            form = form.child(self.report_card(main_rows)).child(
+                s.label(self.t("protocolReportDescription"))
+                    .px(s.p(4.))
+                    .text_size(s.p(11.5)),
+            );
         } else {
             if image {
-                form = form.child(self.report_row(
-                    "reportImageLayout",
-                    &[
-                        (
-                            "reportWidescreen",
-                            VideoOptions {
-                                image_layout: ImageLayout::Widescreen,
-                                ..o
-                            },
-                        ),
-                        (
-                            "reportLongImage",
-                            VideoOptions {
-                                image_layout: ImageLayout::Long,
-                                ..o
-                            },
-                        ),
-                    ],
-                    cx,
-                ));
+                main_rows.push(
+                    self.report_row(
+                        "reportImageLayout",
+                        &[
+                            (
+                                "reportWidescreen",
+                                VideoOptions {
+                                    image_layout: ImageLayout::Widescreen,
+                                    ..o
+                                },
+                            ),
+                            (
+                                "reportLongImage",
+                                VideoOptions {
+                                    image_layout: ImageLayout::Long,
+                                    ..o
+                                },
+                            ),
+                        ],
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+                form = form.child(self.report_card(main_rows));
             } else {
-                form = form
-                    .child(self.report_row(
+                main_rows.extend([
+                    self.report_segments(
                         "videoFps",
                         &[
                             ("24", VideoOptions { fps: 24, ..o }),
                             ("30", VideoOptions { fps: 30, ..o }),
                             ("60", VideoOptions { fps: 60, ..o }),
                         ],
+                        true,
                         cx,
-                    ))
-                    .child(self.report_row(
+                    )
+                    .into_any_element(),
+                    self.report_segments(
                         "videoCodec",
                         &[
                             (
@@ -314,9 +445,11 @@ impl Desktop {
                                 },
                             ),
                         ],
+                        true,
                         cx,
-                    ))
-                    .child(self.report_row(
+                    )
+                    .into_any_element(),
+                    self.report_segments(
                         "videoContainer",
                         &[
                             (
@@ -334,9 +467,11 @@ impl Desktop {
                                 },
                             ),
                         ],
+                        true,
                         cx,
-                    ))
-                    .child(self.report_row(
+                    )
+                    .into_any_element(),
+                    self.report_row(
                         "videoEncodingMode",
                         &[
                             (
@@ -362,8 +497,9 @@ impl Desktop {
                             ),
                         ],
                         cx,
-                    ))
-                    .child(self.report_row(
+                    )
+                    .into_any_element(),
+                    self.report_row(
                         "videoQuality",
                         &[
                             (
@@ -389,45 +525,63 @@ impl Desktop {
                             ),
                         ],
                         cx,
-                    ))
-                    .child(
-                        row()
-                            .reveal_on_tab(&self.form.scroll)
-                            .gap(s.p(8.))
-                            .justify_between()
-                            .child(self.t("videoDuration"))
-                            .child(self.field(
-                                "videoDuration",
-                                o.duration_s.to_string(),
-                                "5",
-                                78.,
-                                cx,
-                            )),
-                    );
-                let hint = match &self.reports.capability {
+                    )
+                    .into_any_element(),
+                    row()
+                        .reveal_on_tab(&self.form.scroll)
+                        .gap(s.p(8.))
+                        .px(s.p(14.))
+                        .py(s.p(9.))
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(s.p(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(s.ink)
+                                .child(self.t("videoDuration")),
+                        )
+                        .child(self.field("videoDuration", o.duration_s.to_string(), "5", 78., cx))
+                        .into_any_element(),
+                ]);
+                let (hint, hint_color) = match &self.reports.capability {
                     Some(Ok(())) => {
                         available = true;
-                        self.t("videoTargetBitrate")
-                            .replace("{mbps}", &format!("{:.1}", o.bitrate() as f64 / 1e6))
+                        (
+                            self.t("videoTargetBitrate")
+                                .replace("{mbps}", &format!("{:.1}", o.bitrate() as f64 / 1e6)),
+                            s.muted,
+                        )
                     }
-                    Some(Err(error)) => self.prefs.error(error),
-                    None => self.t("videoCheckingCapabilities"),
+                    Some(Err(error)) => (self.prefs.error(error), s.danger),
+                    None => (self.t("videoCheckingCapabilities"), s.muted),
                 };
-                form = form.child(s.label(hint));
+                form = form.child(
+                    col().gap(s.p(6.)).child(self.report_card(main_rows)).child(
+                        div()
+                            .px(s.p(4.))
+                            .font_features(tabular_features())
+                            .text_size(s.p(11.5))
+                            .text_color(hint_color)
+                            .child(hint),
+                    ),
+                );
             }
             let mut series = row()
                 .reveal_on_tab(&self.form.scroll)
                 .flex_wrap()
                 .gap(s.p(12.))
-                .child(s.label(self.t("videoSeriesGroup")));
+                .px(s.p(14.))
+                .py(s.p(10.));
             for (i, key) in ["voltage", "current", "power", "temperature"]
                 .into_iter()
                 .enumerate()
             {
                 let mut next = o;
                 next.visible_series[i] = !o.visible_series[i];
-                series = series.child(s.toggle(key, self.t(key), o.visible_series[i]).on_click(
-                    cx.listener(move |this, _, _, cx| this.set_report_options(next, cx)),
+                series = series.child(row().gap(s.p(6.)).child(s.dot(s.colors[i])).child(
+                    s.toggle(key, self.t(key), o.visible_series[i]).on_click(
+                        cx.listener(move |this, _, _, cx| this.set_report_options(next, cx)),
+                    ),
                 ));
             }
             let markers = s
@@ -456,14 +610,25 @@ impl Desktop {
                         cx,
                     )
                 }));
-            form = form.child(series).child(
-                row()
-                    .reveal_on_tab(&self.form.scroll)
-                    .flex_wrap()
-                    .gap(s.p(18.))
-                    .child(markers)
-                    .child(details),
-            );
+            let content_section = col()
+                .flex_none()
+                .gap(s.p(6.))
+                .child(s.section_label(self.t("videoSeriesGroup")).px(s.p(4.)))
+                .child(
+                    self.report_card([
+                        series.into_any_element(),
+                        row()
+                            .reveal_on_tab(&self.form.scroll)
+                            .flex_wrap()
+                            .gap(s.p(16.))
+                            .px(s.p(14.))
+                            .py(s.p(10.))
+                            .child(markers)
+                            .child(details)
+                            .into_any_element(),
+                    ]),
+                );
+            form = form.child(content_section);
             if let Some(Snapshot::Monitor(data, _)) = &self.reports.snapshot {
                 // A marker awaiting its first sample is outside the frozen report.
                 let count =
@@ -473,18 +638,30 @@ impl Desktop {
                     && count > MAX_MARKERS
                 {
                     form = form.child(
-                        s.label(
-                            self.t("reportMarkerLimit")
-                                .replace("{count}", &count.to_string()),
-                        ),
+                        row()
+                            .gap(s.p(6.))
+                            .px(s.p(4.))
+                            .text_size(s.p(11.5))
+                            .text_color(s.warn)
+                            .child(s.dot(s.warn))
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    self.t("reportMarkerLimit")
+                                        .replace("{count}", &count.to_string()),
+                                ),
+                            ),
                     );
                 }
             }
-            form = form.child(s.label(self.t(if image {
-                "reportImageNote"
-            } else {
-                "videoNote"
-            })));
+            form = form.child(
+                s.label(self.t(if image {
+                    "reportImageNote"
+                } else {
+                    "videoNote"
+                }))
+                .px(s.p(4.))
+                .text_size(s.p(11.5)),
+            );
         }
         let start = if protocol {
             "protocolReportSave"

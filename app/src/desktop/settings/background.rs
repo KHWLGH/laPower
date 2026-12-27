@@ -94,12 +94,22 @@ impl Desktop {
 
     pub(in crate::desktop) fn background(&self) -> Option<impl IntoElement> {
         let opacity = self.slider_value("backgroundOpacity").clamp(0., 100.) as f32 / 100.;
+        if opacity <= 0. {
+            return None;
+        }
         self.settings.background.as_ref().map(|image| {
-            img(image.clone())
+            div()
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
-                .object_fit(ObjectFit::Cover)
-                .opacity(opacity)
+                .overflow_hidden()
+                .child(
+                    img(image.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(opacity),
+                )
         })
     }
 

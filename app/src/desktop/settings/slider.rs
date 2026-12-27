@@ -67,7 +67,7 @@ impl Desktop {
             .cursor_pointer()
             .focusable()
             .tab_stop(true)
-            .rounded(s.p(6.))
+            .rounded(s.p(5.))
             .focus_visible(move |b| b.bg(s.tint))
             .on_mouse_down(
                 MouseButton::Left,
@@ -97,14 +97,26 @@ impl Desktop {
                 div()
                     .relative()
                     .w_full()
-                    .h(s.p(5.))
-                    .rounded_full()
-                    .bg(s.line)
+                    .h(s.p(6.))
                     .child(measured)
                     .child(
                         div()
-                            .w(relative(progress))
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .rounded_full()
+                            .bg(s.bg)
+                            .border_1()
+                            .border_color(s.line),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
                             .h_full()
+                            .w(relative(progress))
                             .rounded_full()
                             .bg(s.hot),
                     )
@@ -113,14 +125,14 @@ impl Desktop {
                             .absolute()
                             .left(relative(progress))
                             .ml(-s.p(7.))
-                            .top(-s.p(4.5))
+                            .top(-s.p(4.))
                             .size(s.p(14.))
                             .rounded_full()
-                            .bg(if dragging { s.hot } else { s.surface })
-                            .border_2()
-                            .border_color(s.hot)
+                            .bg(s.raised)
+                            .border_1()
+                            .border_color(if dragging { s.hot } else { s.line_strong })
                             .shadow_sm()
-                            .group_hover(key, move |b| b.bg(s.tint)),
+                            .group_hover(key, move |b| b.border_color(s.hot)),
                     ),
             )
     }

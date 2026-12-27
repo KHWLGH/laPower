@@ -49,6 +49,7 @@ pub(super) struct Chart {
     frame_requested: Rc<Cell<bool>>,
     last_drag_frame: Option<Instant>,
     pub cursor: Option<usize>,
+    pub(super) overview_hover: [bool; 2],
     pub summary: Option<(Range<usize>, Summary<4>)>,
     pub computing: bool,
     pub pending_label: Option<String>,
@@ -130,7 +131,7 @@ impl Chart {
         };
     }
 
-    fn hover(&mut self, position: Point<Pixels>, data: &Recording) -> bool {
+    fn hover(&mut self, position: Point<Pixels>, data: &Recording, scale: f32) -> bool {
         let bounds = self.plot.get();
         let next = if bounds.contains(&position) && self.dragging.is_none() {
             let (left, right) = self.range(data);
@@ -138,9 +139,36 @@ impl Chart {
         } else {
             None
         };
-        let changed = self.cursor != next;
+        let mut next_handles = [false; 2];
+        let ov = self.overview.get();
+        if data.len() > 1 && ov.contains(&position) && self.dragging.is_none() {
+            let (a, b) = self.overview_range(data);
+            let (left, right) = self.range(data);
+            let span = (b - a).max(1e-9);
+            let x_a = ov.left() + ov.size.width * ((left - a) / span) as f32;
+            let x_b = ov.left() + ov.size.width * ((right - a) / span) as f32;
+            let tol = px(9. * scale);
+            let da = (position.x - x_a).abs();
+            let db = (position.x - x_b).abs();
+            if da <= tol && da <= db {
+                next_handles[0] = true;
+            } else if db <= tol {
+                next_handles[1] = true;
+            }
+        }
+        let changed = self.cursor != next || self.overview_hover != next_handles;
         self.cursor = next;
+        self.overview_hover = next_handles;
         changed
+    }
+
+    pub(super) fn active_handles(&self) -> [bool; 2] {
+        match self.dragging {
+            Some(Gesture::Start { .. }) => [true, false],
+            Some(Gesture::End { .. }) => [false, true],
+            Some(Gesture::Pan { overview: true, .. }) => [true, true],
+            _ => self.overview_hover,
+        }
     }
 }
 
@@ -248,7 +276,7 @@ impl Desktop {
                 chart.select(&self.data, left + shift, right + shift);
             }
             None => {
-                if !chart.hover(event.position, &self.data) {
+                if !chart.hover(event.position, &self.data, self.skin.scale) {
                     return;
                 }
             }
@@ -409,7 +437,7 @@ impl Desktop {
         let span = ((right - left) * (-f64::from(delta) * 0.0015).exp()).clamp(minimum, b - a);
         let start = left + (right - left - span) * center;
         chart.select(&self.data, start, start + span);
-        chart.hover(event.position, &self.data);
+        chart.hover(event.position, &self.data, self.skin.scale);
         chart.begin_navigation(&self.data);
         let start_timer = chart.last_wheel.replace(Instant::now()).is_none();
         cx.stop_propagation();
@@ -472,7 +500,7 @@ impl Desktop {
             .min_h_0()
             .overflow_hidden()
             .when(overview, |b| {
-                b.h(s.p(if self.size.height < 390. { 24. } else { 43. }))
+                b.h(s.p(if self.size.height < 390. { 22. } else { 36. }))
                     .flex_none()
                     .when(self.data.len() > 1, |b| {
                         b.cursor(CursorStyle::ResizeLeftRight)
@@ -508,23 +536,25 @@ impl Desktop {
                         .child(
                             col()
                                 .items_center()
-                                .gap(s.p(8.))
-                                .px(s.p(if self.size.width >= 720. { 32. } else { 12. }))
-                                .py(s.p(if self.size.height >= 520. { 24. } else { 10. }))
-                                .bg(s.raised)
-                                .rounded(s.p(15.))
-                                .when(self.size.height >= 510., |b| {
-                                    b.child(s.empty_icon("heart-pulse"))
+                                .gap(s.p(5.))
+                                .px(s.p(16.))
+                                .child(
+                                    div()
+                                        .text_size(s.p(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(s.muted)
+                                        .child(self.t("noDataYet")),
+                                )
+                                .when(self.size.width >= 560. && self.size.height > 360., |b| {
+                                    b.child(div().text_size(s.p(12.)).text_color(s.faint).child(
+                                        self.t(if self.connection.connected() {
+                                            "startRecording"
+                                        } else {
+                                            "startHint"
+                                        }),
+                                    ))
                                 })
-                                .child(s.heading(self.t("noDataYet")))
-                                .when(self.size.width >= 665. && self.size.height > 410., |b| {
-                                    b.child(s.label(self.t(if self.connection.connected() {
-                                        "startRecording"
-                                    } else {
-                                        "startHint"
-                                    })))
-                                })
-                                .when(self.size.height >= 540., |b| {
+                                .when(self.size.height >= 440., |b| {
                                     b.child(
                                         s.button(
                                             "empty-import",
@@ -532,10 +562,11 @@ impl Desktop {
                                             self.t("importCsv"),
                                             enabled(
                                                 !self.files.importing && !self.files.busy,
-                                                Kind::Plain,
+                                                Kind::Flat,
                                             ),
                                         )
-                                        .mt(s.p(6.))
+                                        .mt(s.p(4.))
+                                        .text_color(s.muted)
                                         .when(
                                             !self.files.importing && !self.files.busy,
                                             |b| {

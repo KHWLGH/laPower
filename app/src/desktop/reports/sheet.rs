@@ -7,6 +7,15 @@ use km003c::{types::DetectionState, TriggerPdo};
 use protocol::detection;
 use std::path::Path;
 
+fn trim_metric(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
 fn parameters(pdo: &TriggerPdo) -> [String; 5] {
     let current = pdo.cur_ma.filter(|&v| v > 0 && pdo.kind != "battery");
     let amps = current
@@ -16,11 +25,11 @@ fn parameters(pdo: &TriggerPdo) -> [String; 5] {
             } else {
                 ""
             };
-            format!("{} A{suffix}", value as f64 / 1000.)
+            format!("{} A{suffix}", trim_metric(value as f64 / 1000., 3))
         })
         .unwrap_or_else(|| "—".into());
     let watts = if let Some(w) = pdo.max_power_mw.filter(|&w| w > 0) {
-        format!("{} W", w as f64 / 1000.)
+        format!("{} W", trim_metric(w as f64 / 1000., 3))
     } else if let Some(ma) = current.filter(|_| {
         pdo.volt_max_mv > 0
             && matches!(
@@ -28,7 +37,10 @@ fn parameters(pdo: &TriggerPdo) -> [String; 5] {
                 "fixed" | "epr_fixed" | "pps" | "variable" | "spr_avs"
             )
     }) {
-        format!("{} W*", pdo.volt_max_mv as f64 * ma as f64 / 1e6)
+        format!(
+            "{} W*",
+            trim_metric(pdo.volt_max_mv as f64 * ma as f64 / 1e6, 2)
+        )
     } else {
         "—".into()
     };
@@ -76,7 +88,7 @@ pub(in crate::desktop) fn save(
         };
         context.push_str(&format!("   ·   {}", t(key)));
         if let Some(mv) = reset.measured_mv {
-            context.push_str(&format!(" ({} V)", mv as f64 / 1000.));
+            context.push_str(&format!(" ({} V)", trim_metric(mv as f64 / 1000., 3)));
         }
     }
     let results = report
@@ -129,7 +141,10 @@ pub(in crate::desktop) fn save(
         },
         overflow: t("protocolReportOverflow"),
     };
+    let mut colors = palette(prefs, options.theme);
+    let skin = Skin::palette(prefs, options.theme == Theme::Dark);
+    colors.accent = color_hex(skin.warn).to_ascii_lowercase();
     sheet
-        .save(options, &palette(prefs, options.theme), path)
+        .save(options, &colors, path)
         .map_err(|e| t("protocolReportFailed").replace("{detail}", &e))
 }

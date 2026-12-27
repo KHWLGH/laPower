@@ -118,15 +118,15 @@ impl Skin {
                     return;
                 };
                 let hovered = hitbox.is_hovered(window);
-                let width = self.p(if hovered { 6. } else { 4. });
+                let width = self.p(if hovered { 5. } else { 3. });
                 let thumb = Bounds::new(
                     point(hitbox.bounds.center().x - width * 0.5, top),
                     size(width, length),
                 );
                 let color = if hovered {
-                    self.muted
+                    self.muted.opacity(0.75)
                 } else {
-                    self.faint.opacity(0.56)
+                    self.faint.opacity(0.38)
                 };
                 window.paint_quad(fill(thumb, color).corner_radii(width * 0.5));
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {

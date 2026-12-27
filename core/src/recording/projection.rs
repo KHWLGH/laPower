@@ -19,12 +19,14 @@ pub struct Projection {
     pub lines: [Vec<Vertex>; CHANNELS],
 }
 
+#[derive(Clone, Copy)]
 struct Extrema {
     low: (f64, usize),
     high: (f64, usize),
 }
 
 impl Extrema {
+    #[inline]
     fn empty(start: usize) -> Self {
         Self {
             low: (f64::INFINITY, start),
@@ -46,42 +48,103 @@ impl Extrema {
 }
 
 impl Recording {
+    #[inline]
+    fn partition_from(&self, from: usize, limit: usize, cut: f64) -> usize {
+        if from >= limit {
+            return limit;
+        }
+        let mut block_idx = from / PAGE;
+        let limit_block = (limit - 1) / PAGE;
+        let block = &self.blocks[block_idx];
+        let local_start = from % PAGE;
+        let local_end = if block_idx == limit_block {
+            limit - block_idx * PAGE
+        } else {
+            block.x.len()
+        };
+        if block.x[local_end - 1] >= cut {
+            return from + block.x[local_start..local_end].partition_point(|&v| v < cut);
+        }
+        if block_idx == limit_block {
+            return limit;
+        }
+        block_idx += 1;
+        let next = &self.blocks[block_idx];
+        let next_end = if block_idx == limit_block {
+            limit - block_idx * PAGE
+        } else {
+            next.x.len()
+        };
+        if next.x[next_end - 1] >= cut {
+            return block_idx * PAGE + next.x[..next_end].partition_point(|&v| v < cut);
+        }
+        if block_idx == limit_block {
+            return limit;
+        }
+        let search = &self.blocks[block_idx + 1..=limit_block];
+        let rel = search.partition_point(|page| *page.x.last().unwrap() < cut);
+        let target_block = block_idx + 1 + rel;
+        if target_block > limit_block {
+            return limit;
+        }
+        let target = &self.blocks[target_block];
+        let target_end = if target_block == limit_block {
+            limit - target_block * PAGE
+        } else {
+            target.x.len()
+        };
+        target_block * PAGE + target.x[..target_end].partition_point(|&v| v < cut)
+    }
+
     fn extrema(&self, ch: usize, range: Range<usize>) -> Extrema {
         let mut result = Extrema::empty(range.start);
         let mut start = range.start;
         while start < range.end {
-            let base = start / PAGE * PAGE;
-            let block = &self.blocks[start / PAGE];
+            let page_idx = start / PAGE;
+            let base = page_idx * PAGE;
+            let block = &self.blocks[page_idx];
             let col = &block.signals.columns[ch];
             let end = range.end.min(base + PAGE);
             if col.data.is_empty() {
                 result.accept(col.constant, start);
             } else {
+                let data = &col.data;
                 let edge = start.next_multiple_of(TILE).min(end);
-                for i in start..edge {
-                    result.accept(col.data[i - base], i);
-                }
-                let mut i = edge;
-                while i + TILE <= end {
-                    let peaks = if i.is_multiple_of(GROUP) && i + GROUP <= end {
-                        let group = &block.groups[(i - base) / GROUP];
-                        i += GROUP;
-                        group
-                    } else {
-                        let tile = &block.tiles[(i - base) / TILE];
-                        i += TILE;
-                        &tile.peaks
-                    };
-                    if peaks.low[ch] < result.low.0 {
-                        result.low = (peaks.low[ch], base + peaks.min[ch] as usize);
+                if edge + TILE > end {
+                    for (offset, &v) in data[start - base..end - base].iter().enumerate() {
+                        result.accept(v, start + offset);
                     }
-                    if peaks.high[ch] > result.high.0 {
-                        result.high = (peaks.high[ch], base + peaks.max[ch] as usize);
+                } else {
+                    if start < edge {
+                        for (offset, &v) in data[start - base..edge - base].iter().enumerate() {
+                            result.accept(v, start + offset);
+                        }
                     }
-                }
-                while i < end {
-                    result.accept(col.data[i - base], i);
-                    i += 1;
+                    let mut i = edge;
+                    while i + TILE <= end {
+                        let peaks = if i.is_multiple_of(GROUP) && i + GROUP <= end {
+                            let group = &block.groups[(i - base) / GROUP];
+                            i += GROUP;
+                            group
+                        } else {
+                            let tile = &block.tiles[(i - base) / TILE];
+                            i += TILE;
+                            &tile.peaks
+                        };
+                        let low = peaks.low[ch];
+                        if low < result.low.0 {
+                            result.low = (low, base + peaks.min[ch] as usize);
+                        }
+                        let high = peaks.high[ch];
+                        if high > result.high.0 {
+                            result.high = (high, base + peaks.max[ch] as usize);
+                        }
+                    }
+                    if i < end {
+                        for (offset, &v) in data[i - base..end - base].iter().enumerate() {
+                            result.accept(v, i + offset);
+                        }
+                    }
                 }
             }
             start = end;
@@ -92,18 +155,40 @@ impl Recording {
     #[inline]
     fn finite_between(&self, ch: usize, mut start: usize, end: usize) -> bool {
         while start < end {
-            let block = &self.blocks[start / PAGE];
+            let page_idx = start / PAGE;
+            let base = page_idx * PAGE;
+            let block = &self.blocks[page_idx];
+            let page_end = end.min(base + PAGE);
             if !block.missing[ch] {
-                start += PAGE - start % PAGE;
+                start = page_end;
                 continue;
             }
-            let valid = block.tiles[(start % PAGE) / TILE].valid[ch];
-            let count = (end - start).min(TILE - start % TILE);
-            let mask = (u32::MAX >> (TILE - count)) << (start % TILE);
-            if valid & mask != mask {
-                return false;
+            let mut local = start - base;
+            let local_end = page_end - base;
+            let tiles = &block.tiles;
+            let rem = local & (TILE - 1);
+            if rem != 0 {
+                let count = (local_end - local).min(TILE - rem);
+                let mask = (u32::MAX >> (TILE - count)) << rem;
+                if tiles[local / TILE].valid[ch] & mask != mask {
+                    return false;
+                }
+                local += count;
             }
-            start += count;
+            while local + TILE <= local_end {
+                if tiles[local / TILE].valid[ch] != u32::MAX {
+                    return false;
+                }
+                local += TILE;
+            }
+            if local < local_end {
+                let count = local_end - local;
+                let mask = u32::MAX >> (TILE - count);
+                if tiles[local / TILE].valid[ch] & mask != mask {
+                    return false;
+                }
+            }
+            start = page_end;
         }
         true
     }
@@ -150,6 +235,16 @@ impl Projection {
         };
         let mut start = boundary(columns.start);
         let stop = boundary(columns.end);
+        let reserve = if raw {
+            stop.saturating_sub(start) + 2
+        } else {
+            columns.len().saturating_mul(4) + 2
+        };
+        for (ch, line) in self.lines.iter_mut().enumerate() {
+            if visible[ch] && line.capacity() < reserve {
+                line.reserve(reserve - line.capacity());
+            }
+        }
         if start > 0 {
             self.add_point(data, start - 1, visible);
         }
@@ -158,11 +253,18 @@ impl Projection {
                 self.add_point(data, i, visible);
             }
         } else {
+            let span = right - left;
             for pixel in columns {
                 if start == stop {
                     break;
                 }
-                let end = boundary(pixel + 1);
+                let next_col = pixel + 1;
+                let end = if next_col == pixels {
+                    stop
+                } else {
+                    let cut = left + span * next_col as f64 / pixels as f64;
+                    data.partition_from(start, stop, cut)
+                };
                 if end > start {
                     self.add_bucket(data, start..end, visible);
                     start = end;

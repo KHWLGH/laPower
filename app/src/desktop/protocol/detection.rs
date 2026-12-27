@@ -4,18 +4,9 @@
 use super::*;
 use km003c::types::PdVersionBasis;
 
-const GROUPS: [(&str, &[&str]); 3] = [
-    ("triggerGroupPd", &["pd"]),
-    (
-        "triggerGroupStandard",
-        &["bc", "apple", "ufcs", "qc", "qc3"],
-    ),
-    (
-        "triggerGroupVendor",
-        &[
-            "vfcp", "fcp", "scp", "afc", "sfcp", "tfcp", "vooc", "svooc", "pe1", "pe2",
-        ],
-    ),
+const ORDER: [&str; 16] = [
+    "pd", "bc", "apple", "ufcs", "qc", "qc3", "vfcp", "fcp", "scp", "afc", "sfcp", "tfcp", "vooc",
+    "svooc", "pe1", "pe2",
 ];
 
 pub(in crate::desktop) fn range(min: u32, max: u32) -> String {
@@ -93,7 +84,7 @@ pub(in crate::desktop) fn voltages(prefs: &Preferences, row: &ProtocolDetection)
     if values.is_empty() {
         prefs.t("scanVoltageUnknown")
     } else {
-        values.join("  ·  ")
+        values.join(" · ")
     }
 }
 
@@ -150,7 +141,7 @@ pub(in crate::desktop) fn version(prefs: &Preferences, row: &ProtocolDetection) 
             );
         if Some((rev.revision_major, rev.revision_minor)) < meter.max(minimum.map(|(v, _)| v)) {
             return format!(
-                "{}   ·   {}",
+                "{} · {}",
                 label,
                 prefs
                     .t("scanPdVersionConflict")
@@ -163,15 +154,15 @@ pub(in crate::desktop) fn version(prefs: &Preferences, row: &ProtocolDetection) 
 }
 
 impl Desktop {
-    fn evidence(&self, row: &ProtocolDetection) -> Div {
+    fn evidence(&self, result: &ProtocolDetection) -> Div {
         let s = self.skin;
-        let source = match row.source.as_str() {
+        let source = match result.source.as_str() {
             "scan" => "scanSourceDevice",
-            "probe" if row.id == "pd" => "scanSourcePdo",
+            "probe" if result.id == "pd" => "scanSourcePdo",
             "probe" => "scanSourceProbe",
             _ => "scanSourceNone",
         };
-        let reason = match row.reason.as_str() {
+        let reason = match result.reason.as_str() {
             "pending" => "scanPending",
             "not_requested" => "scanNotRequested",
             "legacy_pdm" => "scanLegacyPdm",
@@ -182,103 +173,245 @@ impl Desktop {
             _ => "scanUnconfirmed",
         };
         col()
-            .bg(s.panel)
-            .p(s.p(12.))
-            .gap(s.p(5.))
-            .child(s.label(self.t(source)))
-            .when(!row.reason.is_empty(), |b| b.child(s.label(self.t(reason))))
-            .child(div().font_family(self.mono()).child(row.detail.clone()))
-            .when_some(row.verification.as_ref(), |b, v| {
-                b.child(s.label(format!("{}   {}", v.status, v.detail)))
+            .bg(s.plot_bg)
+            .px(s.p(12.))
+            .py(s.p(8.))
+            .gap(s.p(3.))
+            .child(
+                row()
+                    .gap(s.p(8.))
+                    .child(s.label(self.t(source)).text_size(s.p(11.)))
+                    .when(!result.reason.is_empty(), |b| {
+                        b.child(
+                            s.label(self.t(reason))
+                                .text_size(s.p(11.))
+                                .text_color(s.faint),
+                        )
+                    }),
+            )
+            .child(
+                self.num(result.detail.clone())
+                    .text_size(s.p(11.5))
+                    .text_color(s.ink),
+            )
+            .when_some(result.verification.as_ref(), |b, v| {
+                b.child(
+                    s.label(format!("{} · {}", v.status, v.detail))
+                        .text_size(s.p(11.)),
+                )
             })
     }
 
-    fn result_row(&self, index: usize, result: &ProtocolDetection, cx: &mut Context<Self>) -> Div {
+    fn protocol_actions(
+        &self,
+        index: usize,
+        result: &ProtocolDetection,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let s = self.skin;
-        let color = match result.state {
-            DetectionState::Supported => s.good,
-            DetectionState::Failed => s.danger,
-            _ => s.muted,
-        };
-        let mut text = voltages(&self.prefs, result);
-        if result.id == "pd" {
-            text = format!("{}\n{text}", version(&self.prefs, result));
-        }
         let selectable = result.state == DetectionState::Supported
             && PROTOCOLS.iter().any(|(id, _)| *id == result.id)
             && self.protocol.running.is_none();
         let mode = result.id.clone();
-        let expanded = self.protocol.evidence == Some(index);
-        let compact = self.size.width < 660. || (800.0..1040.0).contains(&self.size.width);
-        let mut title = row()
+        row()
             .reveal_on_tab(&self.protocol.controls_scroll)
-            .gap(s.p(8.))
-            .flex_wrap()
-            .min_h(s.p(31.))
+            .flex_none()
+            .gap(s.p(2.))
             .child(
-                div()
-                    .w(s.p(86.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(result.label.clone()),
-            )
-            .child(
-                row()
-                    .min_w(s.p(if self.prefs.locale == "en" { 100. } else { 74. }))
-                    .child(s.badge(self.t(state_key(result.state)), color)),
-            );
-        if compact {
-            title = title.child(spacer());
-        } else {
-            title = title.child(s.label(text.clone()).flex_1().min_w_0());
-        }
-        let actions = row()
-            .gap(s.p(5.))
-            .child(
-                s.button(
-                    ("evidence", index),
-                    "",
-                    self.t("scanEvidence"),
-                    active(expanded),
-                )
-                .h(s.p(28.))
-                .px(s.p(8.))
-                .gap(s.p(4.))
-                .child(s.chevron(expanded))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.protocol.evidence = (!expanded).then_some(index);
-                    cx.notify();
-                })),
+                s.button(("evidence", index), "", self.t("scanEvidence"), Kind::Flat)
+                    .h(s.p(22.))
+                    .px(s.p(6.))
+                    .gap(s.p(3.))
+                    .text_size(s.p(11.))
+                    .text_color(if expanded { s.ink } else { s.faint })
+                    .child(s.chevron(expanded))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.protocol.evidence = (!expanded).then_some(index);
+                        cx.notify();
+                    })),
             )
             .when(selectable, |b| {
                 b.child(
-                    s.button(
-                        ("use", index),
-                        "",
-                        self.t("triggerUseProtocol"),
-                        Kind::Plain,
-                    )
-                    .h(s.p(28.))
-                    .px(s.p(8.))
-                    .text_color(s.hot)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.populate(&mode, 1, 5000, 3000);
-                        cx.notify();
-                    })),
+                    s.button(("use", index), "", self.t("triggerUseProtocol"), Kind::Flat)
+                        .h(s.p(22.))
+                        .px(s.p(6.))
+                        .text_size(s.p(11.))
+                        .text_color(s.hot)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.populate(&mode, 1, 5000, 3000);
+                            cx.notify();
+                        })),
                 )
-            });
-        col()
-            .flex_none()
-            .border_t_1()
-            .border_color(s.grid)
-            .child(
+            })
+    }
+
+    /// Calm neutral card for Supported or Failed protocols (zero green border/bar/pill over-encoding).
+    fn active_protocol_card(
+        &self,
+        index: usize,
+        result: &ProtocolDetection,
+        featured: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let s = self.skin;
+        let supported = result.state == DetectionState::Supported;
+        let dot_color = if supported { s.ok } else { s.danger };
+        let summary = voltages(&self.prefs, result);
+        let pd_ver = (result.id == "pd").then(|| version(&self.prefs, result));
+        let expanded = self.protocol.evidence == Some(index);
+        let actions = self.protocol_actions(index, result, expanded, cx);
+
+        let mut card = s.card().flex_1().min_w_0();
+        if featured {
+            card = card.child(
                 col()
-                    .gap(s.p(4.))
+                    .px(s.p(14.))
+                    .py(s.p(10.))
+                    .gap(s.p(5.))
+                    .child(
+                        row()
+                            .gap(s.p(8.))
+                            .flex_wrap()
+                            .child(s.dot(dot_color))
+                            .child(
+                                div()
+                                    .text_size(s.p(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(s.ink)
+                                    .child(result.label.clone()),
+                            )
+                            .when_some(pd_ver, |b, ver| {
+                                b.child(div().text_size(s.p(11.5)).text_color(s.muted).child(ver))
+                            })
+                            .when(!supported, |b| {
+                                b.child(
+                                    div()
+                                        .text_size(s.p(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(s.danger)
+                                        .child(self.t(state_key(result.state))),
+                                )
+                            })
+                            .child(spacer())
+                            .child(actions),
+                    )
+                    .when(!summary.is_empty(), |b| {
+                        b.child(
+                            self.num(summary)
+                                .pl(s.p(14.))
+                                .text_size(s.p(12.))
+                                .text_color(s.ink)
+                                .line_height(relative(1.45)),
+                        )
+                    }),
+            );
+        } else {
+            card = card.child(
+                col()
+                    .flex_1()
                     .px(s.p(12.))
-                    .py(s.p(6.))
-                    .child(title.child(actions))
-                    .when(compact && !text.is_empty(), |b| b.child(s.label(text))),
+                    .py(s.p(9.))
+                    .gap(s.p(5.))
+                    .child(
+                        row()
+                            .gap(s.p(7.))
+                            .child(s.dot(dot_color))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(s.p(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(s.ink)
+                                    .child(result.label.clone()),
+                            )
+                            .when(!supported, |b| {
+                                b.child(
+                                    div()
+                                        .text_size(s.p(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(s.danger)
+                                        .child(self.t(state_key(result.state))),
+                                )
+                            }),
+                    )
+                    .when(!summary.is_empty(), |b| {
+                        b.child(
+                            self.num(summary)
+                                .pl(s.p(13.))
+                                .text_size(s.p(11.5))
+                                .text_color(s.muted)
+                                .line_height(relative(1.38)),
+                        )
+                    })
+                    .child(row().mt_auto().pt(s.p(2.)).pl(s.p(7.)).child(actions)),
+            );
+        }
+
+        card.when(expanded, |b| {
+            b.child(s.hairline_h().bg(s.grid))
+                .child(self.evidence(result))
+        })
+    }
+
+    /// Quiet borderless compact item for unsupported / not-checked protocols.
+    fn muted_protocol_item(
+        &self,
+        index: usize,
+        result: &ProtocolDetection,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let s = self.skin;
+        let expanded = self.protocol.evidence == Some(index);
+        row()
+            .id(("evidence", index))
+            .flex_none()
+            .h(s.p(26.))
+            .px(s.p(8.))
+            .gap(s.p(6.))
+            .rounded(s.p(5.))
+            .cursor_pointer()
+            .focusable()
+            .tab_stop(true)
+            .when(expanded, |b| b.bg(s.hover))
+            .when(!expanded, |b| b.hover(move |b| b.bg(s.hover.opacity(0.65))))
+            .focus_visible(move |b| b.bg(s.hover))
+            .tooltip(shell::tip(format!(
+                "{} · {}",
+                result.label,
+                self.t(state_key(result.state))
+            )))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.protocol.evidence = (!expanded).then_some(index);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .size(s.p(4.))
+                    .rounded_full()
+                    .bg(if expanded {
+                        s.muted
+                    } else {
+                        s.faint.opacity(0.6)
+                    }),
             )
-            .when(expanded, |b| b.child(self.evidence(result)))
+            .child(
+                div()
+                    .text_size(s.p(12.))
+                    .text_color(if expanded { s.ink } else { s.muted })
+                    .child(result.label.clone()),
+            )
+            .when(result.state == DetectionState::NotChecked, |b| {
+                b.child(
+                    div()
+                        .text_size(s.p(10.5))
+                        .text_color(s.faint)
+                        .child(self.t("scanNotChecked")),
+                )
+            })
     }
 
     pub(super) fn detection_view(&self, cx: &mut Context<Self>) -> Div {
@@ -286,17 +419,16 @@ impl Desktop {
         let ready = self.control_ready(true);
         let mut controls = row()
             .reveal_on_tab(&self.protocol.controls_scroll)
-            .gap(s.p(7.))
+            .gap(s.p(6.))
             .flex_wrap();
         for (full, key) in [(false, "scan"), (true, "fullScan")] {
             controls = controls.child(
                 s.button(
                     key,
-                    if full { "" } else { "heart-pulse" },
+                    if full { "" } else { "search" },
                     self.t(key),
                     enabled(ready, if full { Kind::Plain } else { Kind::Primary }),
                 )
-                .when(!ready, |b| b.bg(s.panel).border_color(s.grid))
                 .when(ready, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.open(Panel::Scan(full), cx)))
                 }),
@@ -313,84 +445,241 @@ impl Desktop {
                 "protocol-report",
                 "arrow-export",
                 self.t("protocolReportExport"),
-                enabled(can_export, Kind::Plain),
+                enabled(can_export, Kind::Flat),
             )
             .when(can_export, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.open_protocol_report(cx)))
             }),
         );
-        let mut content = col().gap(s.p(11.)).flex_none().child(controls).child(
-            row()
-                .gap(s.p(7.))
-                .child(s.icon("info", 16.).text_color(s.danger))
-                .child(s.label(self.t("scanDisconnectLoad")).text_color(s.danger)),
-        );
+        // Quiet inline safety note (no heavy full-width red rectangle banner)
+        let warning = row()
+            .flex_none()
+            .gap(s.p(6.))
+            .child(s.icon("info", 13.).text_color(s.warn))
+            .child(
+                s.label(self.t("scanDisconnectLoad"))
+                    .text_size(s.p(11.5))
+                    .text_color(s.muted),
+            );
+        let mut content = col()
+            .gap(s.p(10.))
+            .flex_none()
+            .child(controls)
+            .child(warning);
+        let pane_w = self.protocol_pane_width();
         let Some(report) = self.protocol.report.as_ref() else {
-            for (title, hint) in [("scan", "scanHint"), ("fullScan", "fullScanHint")] {
-                content = content.child(
+            let stacked = pane_w < 540.;
+            let blocks =
+                [("scan", "scanHint"), ("fullScan", "fullScanHint")].map(|(title, hint)| {
                     col()
-                        .gap(s.p(6.))
-                        .p(s.p(14.))
-                        .rounded(s.p(9.))
-                        .bg(s.panel)
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(title)))
-                        .child(s.label(self.t(hint)).line_height(relative(1.55))),
-                );
-            }
-            return content;
+                        .flex_1()
+                        .min_w_0()
+                        .gap(s.p(4.))
+                        .child(
+                            div()
+                                .text_size(s.p(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(s.ink)
+                                .child(self.t(title)),
+                        )
+                        .child(
+                            div()
+                                .text_size(s.p(12.))
+                                .text_color(s.muted)
+                                .line_height(relative(1.55))
+                                .child(self.t(hint)),
+                        )
+                });
+            let [first, second] = blocks;
+            return content.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .pt(s.p(12.))
+                    .border_t_1()
+                    .border_color(s.grid)
+                    .gap(s.p(if stacked { 14. } else { 24. }))
+                    .when(stacked, |b| b.flex_col())
+                    .child(first)
+                    .child(second),
+            );
         };
-        content = content.child(
-            row()
-                .gap(s.p(12.))
-                .child(s.heading(self.t(status_key(report))))
-                .child(s.label(report.active.clone().unwrap_or_default()))
-                .child(spacer())
-                .child(s.label(format!("{:.1} s", report.elapsed_ms as f64 / 1000.))),
-        );
+
+        // Calm borderless status summary strip
+        let mut summary_line = row()
+            .flex_none()
+            .flex_wrap()
+            .gap(s.p(10.))
+            .pt(s.p(2.))
+            .child(
+                div()
+                    .text_size(s.p(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(s.ink)
+                    .child(self.t(status_key(report))),
+            )
+            .when_some(
+                report.active.clone().filter(|v| !v.is_empty()),
+                |b, active| b.child(s.label(active)),
+            );
         if let Some(verification) = &report.reset_verification {
             let verified = verification.status == "verified";
-            content = content.child(
+            let mut text = self.t(if verified {
+                "triggerResetVerified"
+            } else {
+                "triggerResetUnconfirmed"
+            });
+            if let Some(mv) = verification.measured_mv {
+                text.push_str(&format!(" · {mv} mV"));
+            }
+            summary_line = summary_line.child(
                 div()
-                    .text_color(if verified { s.good } else { s.danger })
-                    .child(self.t(if verified {
-                        "triggerResetVerified"
-                    } else {
-                        "triggerResetUnconfirmed"
-                    }))
-                    .when_some(verification.measured_mv, |b, mv| {
-                        b.child(format!("   ·   {mv} mV"))
+                    .text_size(s.p(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if verified { s.ok } else { s.danger })
+                    .child(text),
+            );
+        }
+        summary_line = summary_line.child(spacer()).child(
+            self.num(format!("{:.1} s", report.elapsed_ms as f64 / 1000.))
+                .text_size(s.p(11.5))
+                .text_color(s.faint),
+        );
+        content = content.child(summary_line);
+
+        let mut ordered: Vec<(usize, &ProtocolDetection)> =
+            report.results.iter().enumerate().collect();
+        ordered.sort_by_key(|(_, r)| {
+            ORDER
+                .iter()
+                .position(|id| *id == r.id.as_str())
+                .unwrap_or(ORDER.len())
+        });
+
+        let pd_item = ordered.iter().copied().find(|(_, r)| r.id == "pd");
+        let active_others: Vec<(usize, &ProtocolDetection)> = ordered
+            .iter()
+            .copied()
+            .filter(|(_, r)| {
+                r.id != "pd"
+                    && matches!(r.state, DetectionState::Supported | DetectionState::Failed)
+            })
+            .collect();
+        let inactive_others: Vec<(usize, &ProtocolDetection)> = ordered
+            .iter()
+            .copied()
+            .filter(|(_, r)| {
+                r.id != "pd"
+                    && matches!(
+                        r.state,
+                        DetectionState::Unsupported | DetectionState::NotChecked
+                    )
+            })
+            .collect();
+
+        // 1. Featured USB Power Delivery
+        if let Some((index, result)) = pd_item {
+            content = content.child(
+                col()
+                    .flex_none()
+                    .gap(s.p(6.))
+                    .child(s.section_label(self.t("triggerGroupPd")))
+                    .child(self.active_protocol_card(index, result, true, cx)),
+            );
+        }
+
+        // 2. Supported (and any Failed) Standard & Vendor Protocols in calm neutral grid
+        if !active_others.is_empty() {
+            let cols = if pane_w >= 860. {
+                3
+            } else if pane_w >= 460. {
+                2
+            } else {
+                1
+            };
+            let supported_count = active_others
+                .iter()
+                .filter(|(_, r)| r.state == DetectionState::Supported)
+                .count();
+            let mut section = col().flex_none().gap(s.p(6.)).child(
+                row()
+                    .gap(s.p(6.))
+                    .child(s.section_label(self.t("scanSupported")))
+                    .child(
+                        self.num(supported_count.to_string())
+                            .text_size(s.p(11.))
+                            .text_color(s.faint),
+                    ),
+            );
+            for chunk in active_others.chunks(cols) {
+                let mut line = row().w_full().items_stretch().gap(s.p(8.)).flex_none();
+                for &(index, result) in chunk {
+                    line = line.child(self.active_protocol_card(index, result, false, cx));
+                }
+                for _ in chunk.len()..cols {
+                    line = line.child(div().flex_1().min_w_0());
+                }
+                section = section.child(line);
+            }
+            content = content.child(section);
+        }
+
+        // 3. Quiet borderless compact wrap for Unsupported / Not Checked protocols
+        if !inactive_others.is_empty() {
+            let expanded_inactive = self
+                .protocol
+                .evidence
+                .and_then(|ev| inactive_others.iter().copied().find(|(idx, _)| *idx == ev));
+            let mut wrap = row().flex_wrap().gap(s.p(4.)).flex_none();
+            for &(index, result) in &inactive_others {
+                wrap = wrap.child(self.muted_protocol_item(index, result, cx));
+            }
+            content = content.child(
+                col()
+                    .flex_none()
+                    .mt(s.p(4.))
+                    .pt(s.p(10.))
+                    .border_t_1()
+                    .border_color(s.grid)
+                    .gap(s.p(6.))
+                    .child(
+                        row()
+                            .gap(s.p(6.))
+                            .child(
+                                s.section_label(self.t("scanUnsupported"))
+                                    .text_color(s.faint),
+                            )
+                            .child(
+                                self.num(inactive_others.len().to_string())
+                                    .text_size(s.p(11.))
+                                    .text_color(s.faint),
+                            ),
+                    )
+                    .child(wrap)
+                    .when_some(expanded_inactive, |b, (_, result)| {
+                        b.child(
+                            div()
+                                .rounded(s.p(6.))
+                                .overflow_hidden()
+                                .child(self.evidence(result)),
+                        )
                     }),
             );
         }
-        for (heading, group) in GROUPS {
-            let mut results = report
-                .results
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| group.contains(&r.id.as_str()))
-                .peekable();
-            if results.peek().is_none() {
-                continue;
-            }
-            content = content.child(
-                s.card()
-                    .flex_none()
-                    .rounded(s.p(9.))
-                    .child(
-                        div()
-                            .bg(s.panel)
-                            .px(s.p(12.))
-                            .py(s.p(8.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t(heading)),
-                    )
-                    .children(results.map(|(index, result)| self.result_row(index, result, cx))),
-            );
-        }
+
         if !report.diagnostics.is_empty() {
             content = content
-                .child(s.heading(self.t("scanDiagnostics")))
-                .child(s.label(report.diagnostics.join("\n")));
+                .child(s.section_label(self.t("scanDiagnostics")))
+                .child(
+                    div()
+                        .p(s.p(10.))
+                        .rounded(s.p(6.))
+                        .bg(s.plot_bg)
+                        .font_family(self.mono())
+                        .text_size(s.p(11.5))
+                        .text_color(s.muted)
+                        .child(report.diagnostics.join("\n")),
+                );
         }
         content
     }
