@@ -15,7 +15,7 @@ Link to this index for the full history, or directly to a version's `en.md` / `z
 
 [简体中文草稿](changelog/unreleased/zh-CN.md) · [English draft](changelog/unreleased/en.md)
 
-## [0.4.0] - 2026-12-27
+## [0.4.0] - 2026-12-28
 
 [English](changelog/0.4.0/en.md) · [简体中文](changelog/0.4.0/zh-CN.md)
 

@@ -1,4 +1,4 @@
-# 0.4.0 - 2026-12-27
+# 0.4.0 - 2026-12-28
 
 ## Desktop Interface & Interactions
 
