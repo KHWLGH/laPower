@@ -21,19 +21,33 @@ function Initialize-LaPowerToolchain {
     $source = Join-Path $PSScriptRoot 'windows-tools.c'
     $key = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.Substring(0, 16)
     $tools = Join-Path $build "zig-tools\$zig-$key"
-    if (!(Test-Path -LiteralPath $tools -PathType Container)) {
+    $required = @('zig-cc', 'zig-c++', 'zig-ar', 'zig-ranlib', 'dlltool', 'windres', 'gpui-fxc')
+    $missing = @($required | Where-Object { !(Test-Path -LiteralPath (Join-Path $tools "$_.exe") -PathType Leaf) })
+    if ($missing.Count -gt 0) {
         $stage = New-Item -ItemType Directory -Force -Path (Join-Path $build ('zig-tools\' + [guid]::NewGuid()))
         try {
             $cc = Join-Path $stage.FullName 'zig-cc.exe'
             zig cc -target x86_64-windows-gnu -Os -s -municode $source -o $cc -ld3dcompiler_47
             if ($LASTEXITCODE -ne 0) { throw 'Cannot compile Windows tool adapters.' }
-            foreach ($name in 'zig-c++', 'zig-ar', 'zig-ranlib', 'dlltool', 'windres', 'gpui-fxc') {
+            foreach ($name in $required | Where-Object { $_ -ne 'zig-cc' }) {
                 Copy-Item -LiteralPath $cc -Destination (Join-Path $stage.FullName "$name.exe")
             }
-            try {
-                [IO.Directory]::Move($stage.FullName, $tools)
-            } catch {
-                if (!(Test-Path -LiteralPath $tools -PathType Container)) { throw }
+            if (Test-Path -LiteralPath $tools -PathType Container) {
+                foreach ($name in $missing) {
+                    Copy-Item -LiteralPath (Join-Path $stage.FullName "$name.exe") -Destination (Join-Path $tools "$name.exe") -Force
+                }
+            } else {
+                try {
+                    [IO.Directory]::Move($stage.FullName, $tools)
+                } catch {
+                    if (!(Test-Path -LiteralPath $tools -PathType Container)) { throw }
+                    foreach ($name in $required) {
+                        $dest = Join-Path $tools "$name.exe"
+                        if (!(Test-Path -LiteralPath $dest -PathType Leaf)) {
+                            Copy-Item -LiteralPath (Join-Path $stage.FullName "$name.exe") -Destination $dest -Force
+                        }
+                    }
+                }
             }
         } finally {
             if (Test-Path -LiteralPath $stage.FullName) {
