@@ -17,7 +17,7 @@ const READ_SLICE: Duration = Duration::from_millis(40);
 const IDLE_DEFAULT: Duration = Duration::from_millis(1200);
 const IDLE_ENTRY: Duration = Duration::from_secs(3);
 const IDLE_PD: Duration = Duration::from_secs(3);
-const IDLE_LIST: Duration = Duration::from_secs(25);
+const IDLE_LIST: Duration = Duration::from_secs(45);
 const IDLE_LIST_PLUS: Duration = Duration::from_secs(90);
 const MAX_REPLY_BYTES: usize = 256 * 1024;
 
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn suggested_idle_spans_protocol_scan_gaps() {
-        assert_eq!(suggested_idle("entry list"), Duration::from_secs(25));
+        assert_eq!(suggested_idle("entry list"), Duration::from_secs(45));
         assert_eq!(suggested_idle("entry list+"), Duration::from_secs(90));
         assert_eq!(suggested_idle("entry pd"), Duration::from_secs(3));
         assert_eq!(suggested_idle("pd pdo"), Duration::from_secs(3));

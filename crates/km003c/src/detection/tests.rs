@@ -67,8 +67,13 @@ impl DetectionIo for FakeIo {
         let Some(measured_mv) = self.voltage_mv else {
             return VoltageVerification::unavailable(target_mv, "simulated missing ADC");
         };
+        let tolerance = if target_mv == 5000 {
+            500
+        } else {
+            200.max(target_mv * 3 / 100)
+        };
         VoltageVerification {
-            status: if measured_mv.abs_diff(target_mv) <= 200 {
+            status: if measured_mv.abs_diff(target_mv) <= tolerance {
                 "verified"
             } else {
                 "mismatch"
@@ -602,12 +607,16 @@ fn scan_completion_distinguishes_no_support_partial_and_command_errors() {
     assert_eq!(result.report.completion.as_deref(), Some("failed"));
     assert!(result.report.diagnostics[0].contains("simulated transport failure"));
 
-    let mut missing_end = FakeIo::new(vec![(
-        "entry list",
-        standard_except("").replace("done", "PD3.2: 100W"),
-    )]);
+    let mut missing_end = FakeIo::new(vec![
+        (
+            "entry list",
+            standard_except("").replace("done", "PD3.2: 100W"),
+        ),
+        ("entry pd", "FAIL".into()),
+    ]);
     let result = execute(&mut missing_end, false, None);
-    assert_eq!(result.report.completion.as_deref(), Some("failed"));
+    assert_eq!(result.report.completion.as_deref(), Some("partial"));
+    assert!(result.report.fallback_used);
     assert!(result.report.diagnostics[0].contains("did not report done"));
     assert_eq!(result.report.results[11].pd_reported_version, None);
 }
@@ -1450,4 +1459,118 @@ fn final_ok_rows_preserve_voltages_without_attaching_other_protocol_evidence() {
         assert!(!entry.detail.contains("qc2.0"));
         assert!(entry.voltages.is_empty());
     }
+}
+
+#[test]
+fn final_reset_accepts_vsafe5v_and_preserves_report_when_adc_unavailable_but_rejects_high_voltage()
+{
+    let make_io = |voltage_mv| {
+        let mut io = FakeIo::new(vec![
+            ("entry list", standard_except("")),
+            ("entry pd", "fail".into()),
+        ]);
+        io.voltage_mv = voltage_mv;
+        io
+    };
+
+    let mut io = make_io(Some(5251));
+    let ok = execute(&mut io, false, None);
+    assert_eq!(ok.report.completion.as_deref(), Some("complete"));
+    assert_eq!(
+        ok.report
+            .reset_verification
+            .as_ref()
+            .map(|v| v.status.as_str()),
+        Some("verified")
+    );
+
+    let mut io = make_io(None);
+    let unavailable = execute(&mut io, false, None);
+    assert_eq!(unavailable.report.completion.as_deref(), Some("complete"));
+    assert_eq!(
+        unavailable
+            .report
+            .reset_verification
+            .as_ref()
+            .map(|v| v.status.as_str()),
+        Some("unavailable")
+    );
+    assert!(unavailable
+        .report
+        .diagnostics
+        .iter()
+        .any(|d| d.contains("voltage confirmation was unavailable")));
+
+    let mut io = make_io(Some(9000));
+    let mismatch = execute(&mut io, false, None);
+    assert_eq!(mismatch.report.completion.as_deref(), Some("failed"));
+    assert_eq!(
+        mismatch
+            .report
+            .reset_verification
+            .as_ref()
+            .map(|v| v.status.as_str()),
+        Some("mismatch")
+    );
+}
+
+#[test]
+fn incomplete_entry_list_falls_back_to_probing_remaining_protocols_and_pd() {
+    let pdo_text = "max power 20W\nFixed:     5.00V 3.00A\nFixed:     9.00V 2.22A";
+    let mut io = FakeIo::new(vec![
+        (
+            "entry list",
+            "starting\nbc1.2:true 5249mV,0mA\nufcs:null\nvfcp:null".into(),
+        ),
+        ("entry apple", "not support".into()),
+        ("entry fcp", "not support".into()),
+        ("entry scp", "not support".into()),
+        ("entry afc", "not support".into()),
+        ("entry qc", "not support".into()),
+        ("entry qc", "not support".into()),
+        ("entry sfcp", "not support".into()),
+        ("entry tfcp", "not support".into()),
+        ("entry pd", "ok\ncc2 attach\npdo:2\nready:5250mV,0mA".into()),
+        ("pd pdo", pdo_text.into()),
+        ("pd cmd=24", "no response".into()),
+    ]);
+    io.replies.get_mut(10).unwrap().1.pdos = parse_pdos(pdo_text);
+    io.voltage_mv = Some(5251);
+
+    let result = execute(&mut io, false, None);
+    assert_eq!(result.report.completion.as_deref(), Some("partial"));
+    assert!(result.report.fallback_used);
+    assert!(result
+        .report
+        .diagnostics
+        .iter()
+        .any(|d| d.contains("did not report done")));
+    assert_eq!(
+        result
+            .report
+            .reset_verification
+            .as_ref()
+            .map(|v| v.status.as_str()),
+        Some("verified")
+    );
+    let state = |id: &str| {
+        result
+            .report
+            .results
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .state
+    };
+    assert_eq!(state("bc"), DetectionState::Supported);
+    assert_eq!(state("ufcs"), DetectionState::Unsupported);
+    assert_eq!(state("vfcp"), DetectionState::Unsupported);
+    assert_eq!(state("pd"), DetectionState::Supported);
+    assert_eq!(result.report.results[11].pd_reported_version, None);
+    assert_eq!(result.pdos.len(), 2);
+    assert!(!io.commands.iter().any(|c| c == "entry bc"));
+    assert!(!io.commands.iter().any(|c| c == "entry ufcs"));
+    assert!(!io.commands.iter().any(|c| c == "entry vfcp"));
+    assert!(io.commands.iter().any(|c| c == "entry pd"));
+    assert!(io.commands.iter().any(|c| c == "pd pdo"));
 }

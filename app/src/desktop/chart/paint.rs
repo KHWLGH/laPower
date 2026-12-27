@@ -55,7 +55,7 @@ fn color_key(color: Hsla) -> [u32; 4] {
 }
 
 impl TextCache {
-    fn sync(&mut self, scale: f32, text: &Text, ui: &Text) {
+    fn sync(&mut self, scale: f32, text: &Text, ui: &Text) -> bool {
         let next = TextEpoch {
             scale_bits: scale.to_bits(),
             mono_font: text.font.clone(),
@@ -66,7 +66,9 @@ impl TextCache {
         if self.epoch.as_ref() != Some(&next) {
             self.buckets.clear();
             self.epoch = Some(next);
+            return true;
         }
+        false
     }
 
     fn clear(&mut self) {
@@ -133,11 +135,31 @@ impl TextCache {
     }
 }
 
+#[derive(PartialEq)]
+struct CrosshairKey {
+    index: usize,
+    x_bits: u64,
+    wall: bool,
+    visible_mask: u8,
+    compact: bool,
+    text_color: [u32; 4],
+    colors: [[u32; 4]; 8],
+}
+
+struct CrosshairCache {
+    key: CrosshairKey,
+    time_line: ShapedLine,
+    value_lines: [Option<ShapedLine>; 8],
+}
+
 #[derive(Default)]
 pub(super) struct Buffer {
     main: Texture,
     navigation: Texture,
     text: TextCache,
+    crosshair: Option<CrosshairCache>,
+    labels_locale: Option<&'static str>,
+    labels: [SharedString; 8],
     scratch: String,
 }
 
@@ -151,6 +173,7 @@ impl Buffer {
             texture.last_scale = 0.;
         }
         self.text.clear();
+        self.crosshair = None;
         self.scratch.clear();
     }
 }
@@ -387,9 +410,8 @@ pub(super) struct Frame {
     domain: Axis,
     auto_width: bool,
     traces: [Trace; 8],
-    cursor: Option<usize>,
+    cursor: Option<(usize, Point<Pixels>)>,
     wall: bool,
-    labels: Option<[String; 8]>,
     text: Text,
     ui: Text,
     pending: Option<Pending>,
@@ -476,7 +498,7 @@ impl Frame {
             }
         });
         let live_idle = view.recording
-            && view.chart.dragging.is_none()
+            && !view.chart.dragging.is_some_and(Gesture::is_active)
             && view.chart.frozen.is_none()
             && view.chart.last_wheel.is_none();
         let pace_live = if overview {
@@ -484,18 +506,28 @@ impl Frame {
         } else {
             live_idle && view.chart.view.is_none()
         };
+        let cursor = if overview {
+            None
+        } else {
+            view.chart.resolve_cursor(&view.data)
+        };
+        if cursor.is_some() {
+            let mut buffer = view.chart.buffer.borrow_mut();
+            if buffer.labels_locale != Some(view.prefs.locale) {
+                buffer.labels = LABELS.map(|name| view.t(name).into());
+                buffer.labels_locale = Some(view.prefs.locale);
+            }
+        }
         let mut frame = Self {
             s,
             overview,
             pace_live,
             range,
             traces,
-            cursor: view.chart.cursor,
+            cursor,
             wall: prefs.flag("useSystemTime"),
             domain: view.chart.overview_range(&view.data),
             auto_width: !overview && prefs.flag("chartAutoLineWidth"),
-            labels: (!overview && view.chart.cursor.is_some())
-                .then(|| LABELS.map(|name| view.t(name))),
             text: Text {
                 font: font(view.mono()),
                 size: s.p(12.),
@@ -605,7 +637,9 @@ impl Frame {
         if self.overview {
             window.paint_quad(fill(area, s.plot_bg).corner_radii(s.p(6.)));
         } else {
-            buffer.text.sync(scale, &self.text, &self.ui);
+            if buffer.text.sync(scale, &self.text, &self.ui) {
+                buffer.crosshair = None;
+            }
             window.paint_quad(fill(area, s.plot_bg));
             self.axes(
                 area,
@@ -642,11 +676,17 @@ impl Frame {
                 0.25,
                 100,
             );
-            let (text_cache, scratch) = (&mut buffer.text, &mut buffer.scratch);
             window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                self.markers(area, data, text_cache, scratch, window, cx);
-                if let Some(index) = self.cursor.filter(|i| *i < data.len()) {
-                    self.crosshair(area, data, index, text_cache, scratch, window, cx);
+                self.markers(
+                    area,
+                    data,
+                    &mut buffer.text,
+                    &mut buffer.scratch,
+                    window,
+                    cx,
+                );
+                if let Some((index, pointer)) = self.cursor.filter(|(i, _)| *i < data.len()) {
+                    self.crosshair(area, data, index, pointer, buffer, window, cx);
                 }
             });
         }
@@ -875,21 +915,33 @@ impl Frame {
         area: Rect,
         data: &Recording,
         index: usize,
-        text_cache: &mut TextCache,
-        scratch: &mut String,
+        pointer: Point<Pixels>,
+        buffer: &mut Buffer,
         w: &mut Window,
         cx: &mut App,
     ) {
         let s = self.s;
+        let span = self.range.1 - self.range.0;
+        if span <= 0. {
+            return;
+        }
         let p = data.at(index);
-        let x = area.left()
-            + area.size.width * ((p.x - self.range.0) / (self.range.1 - self.range.0)) as f32;
+        if p.x < self.range.0 || p.x > self.range.1 {
+            return;
+        }
+        let x = area.left() + area.size.width * ((p.x - self.range.0) / span) as f32;
         w.paint_quad(fill(
             Bounds::new(point(x, area.top()), size(px(1.), area.size.height)),
             s.muted,
         ));
-        let visible = (0..8).filter(|&i| self.traces[i].width > 0. && p.values[i].is_finite());
-        let count = visible.clone().count();
+        let mut visible_mask = 0u8;
+        let mut count = 0usize;
+        for i in 0..8 {
+            if self.traces[i].width > 0. && p.values[i].is_finite() {
+                visible_mask |= 1 << i;
+                count += 1;
+            }
+        }
         let compact = area.size.height < s.p(64. + count as f32 * 21.);
         let width = s.p(if compact { 206. } else { 174. }).min(area.size.width);
         let height = if compact {
@@ -897,13 +949,36 @@ impl Frame {
         } else {
             s.p(39. + count as f32 * 21.)
         };
-        let left = if area.right() - x > width + s.p(24.) {
-            x + s.p(12.)
+
+        // Anchor the floating HUD directly to the pointer's (x, y) inside `area`,
+        // flipping cleanly at the right and bottom edges (WebView 22dbc30 parity).
+        let pad = s.p(4.);
+        let gap = s.p(12.);
+        let ptr_x = pointer.x.clamp(area.left(), area.right());
+        let ptr_y = pointer.y.clamp(area.top(), area.bottom());
+        let left = if area.right() - ptr_x >= width + gap + pad {
+            ptr_x + gap
         } else {
-            (x - width - s.p(12.)).max(area.left())
-        };
-        let top = area.top() + s.p(if compact { 3. } else { 22. });
-        for i in visible.clone() {
+            ptr_x - width - gap
+        }
+        .clamp(
+            area.left() + pad,
+            (area.right() - width - pad).max(area.left()),
+        );
+        let top = if area.bottom() - ptr_y >= height + gap + pad {
+            ptr_y + gap
+        } else {
+            ptr_y - height - gap
+        }
+        .clamp(
+            area.top() + pad,
+            (area.bottom() - height - pad).max(area.top()),
+        );
+
+        for i in 0..8 {
+            if visible_mask & (1 << i) == 0 {
+                continue;
+            }
             let t = &self.traces[i];
             let y =
                 area.bottom() - area.size.height * ((p.values[i] - t.min) / (t.max - t.min)) as f32;
@@ -924,58 +999,92 @@ impl Frame {
                 .border_color(s.line)
                 .corner_radii(s.p(8.)),
         );
-        write_time_label(scratch, data, p.x, self.wall);
-        text_cache.draw(
-            STYLE_TEXT,
-            &self.text,
-            scratch,
-            point(left + s.p(12.), top + s.p(if compact { 12. } else { 18. })),
-            0.,
-            s.text,
+
+        // Cache transient crosshair ShapedLines separately from TextCache so
+        // hovering never evicts axis ticks and vertical moves do zero shaping.
+        let key = CrosshairKey {
+            index,
+            x_bits: p.x.to_bits(),
+            wall: self.wall,
+            visible_mask,
+            compact,
+            text_color: color_key(s.text),
+            colors: s.colors.map(color_key),
+        };
+        if buffer.crosshair.as_ref().is_none_or(|c| c.key != key) {
+            write_time_label(&mut buffer.scratch, data, p.x, self.wall);
+            let time_line = self.text.line(buffer.scratch.clone(), s.text, w);
+            let value_lines = std::array::from_fn(|i| {
+                if visible_mask & (1 << i) == 0 {
+                    return None;
+                }
+                buffer.scratch.clear();
+                let _ = write!(&mut buffer.scratch, "{:.4} {}", p.values[i], UNITS[i]);
+                let color = if compact { s.colors[i] } else { s.text };
+                Some(self.text.line(buffer.scratch.clone(), color, w))
+            });
+            buffer.crosshair = Some(CrosshairCache {
+                key,
+                time_line,
+                value_lines,
+            });
+        }
+        let Some(cached) = buffer.crosshair.as_ref() else {
+            return;
+        };
+        let line_h = self.text.size * 1.4;
+        let time_anchor = point(left + s.p(12.), top + s.p(if compact { 12. } else { 18. }));
+        let _ = cached.time_line.paint(
+            point(time_anchor.x, time_anchor.y - line_h * 0.5),
+            line_h,
+            TextAlign::Left,
+            None,
             w,
             cx,
         );
-        for (n, i) in visible.enumerate() {
-            scratch.clear();
-            let _ = write!(scratch, "{:.4} {}", p.values[i], UNITS[i]);
+        let mut n = 0usize;
+        for i in 0..8 {
+            if visible_mask & (1 << i) == 0 {
+                continue;
+            }
             if compact {
                 let col_x = left + width * ((n % 2 + 1) as f32 * 0.5) - s.p(8.);
                 let y = top + s.p(29. + (n / 2) as f32 * 16.);
-                text_cache.draw(
-                    STYLE_TEXT,
-                    &self.text,
-                    scratch,
-                    point(col_x, y),
-                    1.,
-                    s.colors[i],
-                    w,
-                    cx,
-                );
+                if let Some(val) = &cached.value_lines[i] {
+                    let _ = val.paint(
+                        point(col_x - val.width, y - line_h * 0.5),
+                        line_h,
+                        TextAlign::Left,
+                        None,
+                        w,
+                        cx,
+                    );
+                }
+                n += 1;
                 continue;
             }
             let y = top + s.p(41. + n as f32 * 21.);
-            if let Some(labels) = &self.labels {
-                text_cache.draw(
-                    STYLE_UI,
-                    &self.ui,
-                    &labels[i],
-                    point(left + s.p(12.), y),
-                    0.,
-                    s.colors[i],
+            buffer.text.draw(
+                STYLE_UI,
+                &self.ui,
+                &buffer.labels[i],
+                point(left + s.p(12.), y),
+                0.,
+                s.colors[i],
+                w,
+                cx,
+            );
+            if let Some(val) = &cached.value_lines[i] {
+                let _ = val.paint(
+                    point(left + width - s.p(12.) - val.width, y - line_h * 0.5),
+                    line_h,
+                    TextAlign::Left,
+                    None,
                     w,
                     cx,
                 );
             }
-            text_cache.draw(
-                STYLE_TEXT,
-                &self.text,
-                scratch,
-                point(left + width - s.p(12.), y),
-                1.,
-                s.text,
-                w,
-                cx,
-            );
+            n += 1;
         }
     }
 }

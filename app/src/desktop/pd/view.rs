@@ -80,219 +80,390 @@ fn msg_style(kind: &str, s: Skin) -> (Hsla, bool) {
     }
 }
 
-fn leaf_row(
-    id: (&'static str, usize),
-    entry: &Value,
-    s: Skin,
-    mono: &SharedString,
+#[derive(Clone, Copy)]
+enum TableTone {
+    Cyan,
+    Blue,
+    Green,
+}
+
+impl TableTone {
+    fn colors(self, dark: bool) -> (Hsla, Hsla) {
+        match (self, dark) {
+            (Self::Cyan, false) => (rgb(0xa6e9ed).into(), rgb(0x00666d).into()),
+            (Self::Cyan, true) => (rgb(0x0a4f55).into(), rgb(0xa6e9ed).into()),
+            (Self::Blue, false) => (rgb(0xa9d3f2).into(), rgb(0x004377).into()),
+            (Self::Blue, true) => (rgb(0x0c3f6b).into(), rgb(0xa9d3f2).into()),
+            (Self::Green, false) => (rgb(0x9fd89f).into(), rgb(0x094509).into()),
+            (Self::Green, true) => (rgb(0x114515).into(), rgb(0x9fd89f).into()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoleTone {
+    None,
+    Source,
+    Sink,
+    Plug,
+}
+
+impl RoleTone {
+    fn colors(self, dark: bool) -> Option<(Hsla, Hsla)> {
+        match (self, dark) {
+            (Self::None, _) => None,
+            (Self::Source, false) => Some((rgb(0xcecccb).into(), rgb(0x343231).into())),
+            (Self::Source, true) => Some((rgb(0x363433).into(), rgb(0xcecccb).into())),
+            (Self::Sink, false) => Some((rgb(0x9abfdc).into(), rgb(0x002c4e).into())),
+            (Self::Sink, true) => Some((rgb(0x0b3152).into(), rgb(0x9abfdc).into())),
+            (Self::Plug, false) => Some((rgb(0xc6b1de).into(), rgb(0x341a51).into())),
+            (Self::Plug, true) => Some((rgb(0x341a51).into(), rgb(0xc6b1de).into())),
+        }
+    }
+}
+
+struct TableCell {
+    label: String,
     value: String,
-    compact_grid: bool,
-) -> Stateful<Div> {
-    let heading = entry["field"].as_str().unwrap_or_default().to_owned();
+    role: RoleTone,
+    tooltip: Option<String>,
+}
+
+struct ObjectTable {
+    title: String,
+    chip: String,
+    hex: String,
+    fields: Vec<TableCell>,
+}
+
+fn children_of(meta: &Value) -> &[Value] {
+    meta["value"].as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+fn find_child<'a>(meta: &'a Value, name: &str) -> Option<&'a Value> {
+    children_of(meta)
+        .iter()
+        .find(|child| child["field"].as_str() == Some(name))
+}
+
+fn format_cell_value(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::Bool(b) => if *b { "1" } else { "0" }.into(),
+        Value::String(s) => s.clone(),
+        _ => value.to_string(),
+    }
+}
+
+fn cell_tooltip(entry: &Value, full_name: &str, value: &str) -> Option<String> {
+    let loc = bit_range(entry);
     let raw = bits(
         entry["raw"]
             .as_str()
             .filter(|v| v.len() <= 64)
             .unwrap_or(""),
     );
-    let loc = bit_range(entry);
-    let show_raw = !raw.is_empty() && raw != value && raw.len() <= 18;
-    let tip_text = match (loc.is_empty(), raw.is_empty()) {
-        (false, false) => format!("{heading}  {loc}  {raw}"),
-        (false, true) => format!("{heading}  {loc}"),
-        (true, false) => format!("{heading}  {raw}"),
-        (true, true) => format!("{heading}: {value}"),
-    };
-    row()
-        .id(id)
-        .flex_none()
-        .min_w_0()
-        .h(s.p(23.))
-        .px(s.p(4.))
-        .gap(s.p(8.))
-        .border_b_1()
-        .border_color(s.grid)
-        .when(compact_grid, |b| b.flex_1())
-        .tooltip(tip(tip_text))
-        .when(!loc.is_empty(), |b| {
-            b.child(
-                div()
-                    .flex_none()
-                    .w(s.p(46.))
-                    .font_family(mono.clone())
-                    .font_features(tabular_features())
-                    .text_size(s.p(10.5))
-                    .text_color(s.faint)
-                    .child(loc),
-            )
-        })
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .truncate()
-                .text_size(s.p(11.5))
-                .text_color(s.muted)
-                .child(heading),
-        )
-        .child(
-            div()
-                .flex_none()
-                .max_w(s.p(240.))
-                .truncate()
-                .font_family(mono.clone())
-                .font_features(tabular_features())
-                .text_size(s.p(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(s.ink)
-                .child(value),
-        )
-        .when(show_raw, |b| {
-            b.child(
-                div()
-                    .flex_none()
-                    .font_family(mono.clone())
-                    .font_features(tabular_features())
-                    .text_size(s.p(10.5))
-                    .text_color(s.faint)
-                    .child(raw),
-            )
-        })
+    match (loc.is_empty(), raw.is_empty()) {
+        (false, false) => Some(format!("{full_name}  {loc}  {raw}")),
+        (false, true) => Some(format!("{full_name}  {loc}")),
+        (true, false) => Some(format!("{full_name}  {raw}")),
+        (true, true) => (!full_name.is_empty()).then(|| format!("{full_name}: {value}")),
+    }
 }
 
-/// Calm hierarchical tree / key-value inspector (Blender / macOS Inspector style).
-fn inspector(
-    node: &Value,
-    s: Skin,
-    depth: usize,
-    mono: &SharedString,
-    two_col: bool,
-    seed: usize,
-) -> Div {
-    let mut group = col().flex_none().w_full();
-    let name = node["field"].as_str().unwrap_or("");
-    let quick = node["quick_pdo"]
-        .as_str()
-        .or_else(|| node["quick_rdo"].as_str())
-        .unwrap_or("");
-    let raw = bits(node["raw"].as_str().filter(|v| v.len() <= 64).unwrap_or(""));
-    let loc = bit_range(node);
-    if depth > 0 {
-        group = group.child(
-            row()
-                .flex_none()
-                .h(s.p(if depth == 1 { 26. } else { 24. }))
-                .px(s.p(4.))
-                .gap(s.p(8.))
-                .when(depth == 1, |b| {
-                    b.mt(s.p(8.)).pt(s.p(4.)).border_t_1().border_color(s.grid)
-                })
-                .when(depth > 1, |b| b.mt(s.p(4.)))
-                .child(
-                    div()
-                        .text_size(s.p(if depth == 1 { 11. } else { 11.5 }))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if depth == 1 { s.muted } else { s.ink })
-                        .child(name.to_owned()),
-                )
-                .when(!quick.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .font_family(mono.clone())
-                            .font_features(tabular_features())
-                            .text_size(s.p(11.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(s.ok)
-                            .child(quick.to_owned()),
-                    )
-                })
-                .child(spacer())
-                .when(!loc.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .flex_none()
-                            .font_family(mono.clone())
-                            .font_features(tabular_features())
-                            .text_size(s.p(10.5))
-                            .text_color(s.faint)
-                            .child(loc),
-                    )
-                })
-                .when(!raw.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .flex_none()
-                            .font_family(mono.clone())
-                            .font_features(tabular_features())
-                            .text_size(s.p(10.5))
-                            .text_color(s.muted)
-                            .child(raw),
-                    )
-                }),
-        );
+fn header_short_label(field: &str) -> &str {
+    match field {
+        "Number of Data Objects" => "Objects",
+        "MessageID" => "Msg ID",
+        "Port Power Role" => "Power Role",
+        "Specification Revision" => "Spec Rev",
+        "Port Data Role" => "Data Role",
+        "Message Type" => "Msg Type",
+        _ => field,
     }
-    let Some(children) = node["value"].as_array() else {
-        return group.child(
-            div()
-                .px(s.p(8.))
-                .py(s.p(4.))
-                .font_family(mono.clone())
-                .font_features(tabular_features())
-                .text_size(s.p(11.5))
-                .text_color(s.ink)
-                .child(leaf(&node["value"])),
-        );
-    };
-    let mut leaves: Vec<(usize, &Value, String)> = Vec::new();
-    let mut nested: Vec<(usize, &Value)> = Vec::new();
-    for (index, entry) in children.iter().enumerate() {
-        if entry["value"].is_array() {
-            nested.push((index, entry));
-        } else {
-            leaves.push((index, entry, leaf(&entry["value"])));
+}
+
+fn role_tone_for(field: &str, value: &str) -> RoleTone {
+    match field {
+        "Port Power Role" => match value {
+            "Source" => RoleTone::Source,
+            "Sink" => RoleTone::Sink,
+            _ => RoleTone::None,
+        },
+        "Cable Plug" => {
+            if value.contains("Plug") || value == "1" {
+                RoleTone::Plug
+            } else {
+                RoleTone::None
+            }
+        }
+        _ => RoleTone::None,
+    }
+}
+
+fn hex_words(event: &PdEvent, meta: Option<&Value>) -> Vec<TableCell> {
+    let wire = wire_bytes(event.bytes.as_deref().unwrap_or_default());
+    let mut words: Vec<(String, String)> = Vec::new();
+    if wire.len() >= 2 {
+        let header = u16::from_le_bytes([wire[0], wire[1]]);
+        words.push(("Msg Header".into(), format!("0x{header:04X}")));
+        let extended = (header & 0x8000) != 0;
+        let mut i = 2;
+        if extended && wire.len() >= 4 {
+            let ext = u16::from_le_bytes([wire[2], wire[3]]);
+            words.push(("Ext Header".into(), format!("0x{ext:04X}")));
+            i = 4;
+        }
+        let mut n = 0;
+        while i + 3 < wire.len() {
+            let word = u32::from_le_bytes([wire[i], wire[i + 1], wire[i + 2], wire[i + 3]]);
+            words.push((format!("Data Object {n}"), format!("0x{word:08X}")));
+            i += 4;
+            n += 1;
+        }
+        if i < wire.len() {
+            let leftover = wire.len() - i;
+            let mut rem = 0_u64;
+            for (b, &byte) in wire[i..].iter().enumerate() {
+                rem |= u64::from(byte) << (8 * b);
+            }
+            words.push((
+                "Data".into(),
+                format!("0x{rem:0width$X}", width = leftover * 2),
+            ));
+        }
+    } else if let Some(meta) = meta {
+        if let Some(header) = find_child(meta, "Message Header") {
+            let hex = bits(header["raw"].as_str().unwrap_or(""));
+            if !hex.is_empty() {
+                words.push(("Msg Header".into(), hex));
+            }
+        }
+        if let Some(ext) = find_child(meta, "Extended Message Header") {
+            let hex = bits(ext["raw"].as_str().unwrap_or(""));
+            if !hex.is_empty() {
+                words.push(("Ext Header".into(), hex));
+            }
+        }
+        if let Some(objects) =
+            find_child(meta, "Data Objects").or_else(|| find_child(meta, "Data Block"))
+        {
+            for (n, child) in children_of(objects).iter().enumerate() {
+                let hex = bits(child["raw"].as_str().unwrap_or(""));
+                if !hex.is_empty() {
+                    let label = child["field"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Data Object {n}"));
+                    words.push((label, hex));
+                }
+            }
         }
     }
-    let mut body = col().flex_none().w_full().when(depth > 0, |b| {
-        b.ml(s.p(6.)).pl(s.p(8.)).border_l_1().border_color(s.grid)
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let sop = event
+        .sop
+        .clone()
+        .or_else(|| {
+            meta.and_then(|m| find_child(m, "SOP*").or_else(|| find_child(m, "SOP")))
+                .and_then(|n| n["value"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| "?".into());
+    let mut cells = Vec::with_capacity(words.len() + 1);
+    cells.push(TableCell {
+        label: "SOP*".into(),
+        value: sop,
+        role: RoleTone::None,
+        tooltip: None,
     });
-    if !leaves.is_empty() {
-        if two_col {
-            for pair in leaves.chunks(2) {
-                let mut r = row().w_full().flex_none().gap(s.p(24.));
-                for &(idx, entry, ref val) in pair {
-                    let key = seed.wrapping_mul(67).wrapping_add(idx);
-                    r = r.child(leaf_row(
-                        ("pd-field", key),
-                        entry,
-                        s,
-                        mono,
-                        val.clone(),
-                        true,
-                    ));
-                }
-                if pair.len() == 1 {
-                    r = r.child(div().flex_1().min_w_0());
-                }
-                body = body.child(r);
-            }
+    for (label, hex) in words {
+        cells.push(TableCell {
+            label,
+            value: hex,
+            role: RoleTone::None,
+            tooltip: None,
+        });
+    }
+    cells
+}
+
+fn header_fields(meta: &Value, key: &str, short_labels: bool) -> Vec<TableCell> {
+    let Some(header) = find_child(meta, key) else {
+        return Vec::new();
+    };
+    let mut fields = Vec::new();
+    for child in children_of(header) {
+        let full = child["field"].as_str().unwrap_or_default();
+        if full == "Reserved" || child["value"].is_array() {
+            continue;
+        }
+        let value = format_cell_value(&child["value"]);
+        let label = if short_labels {
+            header_short_label(full)
         } else {
-            for (idx, entry, val) in leaves {
-                let key = seed.wrapping_mul(67).wrapping_add(idx);
-                body = body.child(leaf_row(("pd-field", key), entry, s, mono, val, false));
+            full
+        };
+        let tooltip = cell_tooltip(child, full, &value);
+        let role = role_tone_for(full, &value);
+        fields.push(TableCell {
+            label: label.to_owned(),
+            value,
+            role,
+            tooltip,
+        });
+    }
+    fields
+}
+
+fn object_chip(obj: &Value) -> String {
+    let supply = find_child(obj, "Supply Type")
+        .and_then(|c| c["value"].as_str())
+        .unwrap_or("");
+    if let Some(quick_pdo) = obj["quick_pdo"].as_str() {
+        let stripped = ["EF ", "EA ", "SA ", "EB ", "EV ", "F ", "B ", "V ", "P "]
+            .iter()
+            .find_map(|prefix| quick_pdo.strip_prefix(prefix))
+            .unwrap_or(quick_pdo);
+        let rest = stripped.replace('@', ",");
+        return if supply.is_empty() {
+            rest
+        } else {
+            format!("{rest} {supply}")
+        };
+    }
+    if let Some(quick_rdo) = obj["quick_rdo"].as_str() {
+        return if supply.is_empty() {
+            quick_rdo.to_owned()
+        } else {
+            format!("{quick_rdo} {supply}")
+        };
+    }
+    String::new()
+}
+
+fn flatten_object_tables(objs: &[Value], prefix: &str, out: &mut Vec<ObjectTable>) {
+    for (i, obj) in objs.iter().enumerate() {
+        let mut fields = Vec::new();
+        let mut nested = Vec::new();
+        for child in children_of(obj) {
+            let full = child["field"].as_str().unwrap_or_default();
+            if full == "Reserved" {
+                continue;
+            }
+            if child["value"].is_array() {
+                nested.push(child.clone());
+            } else {
+                let value = format_cell_value(&child["value"]);
+                let tooltip = cell_tooltip(child, full, &value);
+                fields.push(TableCell {
+                    label: full.to_owned(),
+                    value,
+                    role: RoleTone::None,
+                    tooltip,
+                });
             }
         }
+        let own = obj["field"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Object {}", i + 1));
+        let title = if prefix.is_empty() {
+            own
+        } else {
+            format!("{prefix} / {own}")
+        };
+        let hex = bits(obj["raw"].as_str().filter(|v| v.len() <= 64).unwrap_or(""));
+        let chip = object_chip(obj);
+        if !fields.is_empty() || !chip.is_empty() || !hex.is_empty() {
+            out.push(ObjectTable {
+                title: title.clone(),
+                chip,
+                hex,
+                fields,
+            });
+        }
+        if !nested.is_empty() {
+            flatten_object_tables(&nested, &title, out);
+        }
     }
-    for (idx, child) in nested {
-        let next_seed = seed.wrapping_mul(31).wrapping_add(idx + 1);
-        body = body.child(
-            div()
-                .id(("pd-object", next_seed))
-                .flex_none()
-                .w_full()
-                .child(inspector(child, s, depth + 1, mono, two_col, next_seed)),
-        );
+}
+
+fn object_tables(meta: &Value) -> Vec<ObjectTable> {
+    let Some(objects) = find_child(meta, "Data Objects").or_else(|| find_child(meta, "Data Block"))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    flatten_object_tables(children_of(objects), "", &mut out);
+    out
+}
+
+fn kv_table(
+    id_prefix: &'static str,
+    seed: usize,
+    cells: &[TableCell],
+    tone: TableTone,
+    s: Skin,
+    mono: &SharedString,
+) -> Div {
+    let (head_bg, head_fg) = tone.colors(s.dark);
+    let border = s.line_strong;
+    let mut table = row()
+        .flex_none()
+        .items_stretch()
+        .border_1()
+        .border_color(border)
+        .bg(s.panel)
+        .font_family(mono.clone())
+        .font_features(tabular_features())
+        .text_size(s.p(11.))
+        .line_height(s.p(14.));
+    for (col_idx, cell) in cells.iter().enumerate() {
+        let role_colors = cell.role.colors(s.dark);
+        let cell_id = (id_prefix, seed.wrapping_mul(67).wrapping_add(col_idx));
+        let mut column = col()
+            .id(cell_id)
+            .flex_none()
+            .when(col_idx > 0, |b| b.border_l_1().border_color(border))
+            .when_some(cell.tooltip.clone(), |b, text| b.tooltip(tip(text)))
+            .child(
+                div()
+                    .w_full()
+                    .px(s.p(5.))
+                    .py(s.p(2.5))
+                    .bg(head_bg)
+                    .text_color(head_fg)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(cell.label.clone()),
+            );
+        let mut value_cell = div()
+            .w_full()
+            .px(s.p(5.))
+            .py(s.p(2.5))
+            .whitespace_nowrap()
+            .text_color(s.ink)
+            .child(if cell.value.is_empty() {
+                " ".to_owned()
+            } else {
+                cell.value.clone()
+            });
+        if let Some((bg, fg)) = role_colors {
+            value_cell = value_cell
+                .bg(bg)
+                .text_color(fg)
+                .font_weight(FontWeight::SEMIBOLD);
+        }
+        column = column.child(value_cell);
+        table = table.child(column);
     }
-    group.child(body)
+    table
 }
 
 impl Desktop {
@@ -755,12 +926,6 @@ impl Desktop {
     fn pd_detail(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let mono = self.mono();
-        let detail_width = if self.side_pd() {
-            self.size.width * (1. - self.pd.split)
-        } else {
-            self.size.width
-        };
-        let two_col = detail_width >= 760.;
         let pane = s.dock_panel().relative().flex_1().min_h_0().min_w_0();
         let Some(index) = self.pd.selected else {
             return pane.child(
@@ -814,18 +979,19 @@ impl Desktop {
             .unwrap_or_default()
             .replace('→', " → ")
             .replace('←', " ← ");
-        let header = row()
+        let vi = bus(&item.event);
+        let topbar = row()
             .flex_none()
-            .min_h(s.p(34.))
-            .px(s.p(14.))
-            .py(s.p(4.))
+            .min_h(s.p(30.))
+            .px(s.p(12.))
+            .py(s.p(3.))
             .gap(s.p(10.))
             .bg(s.panel)
             .border_b_1()
             .border_color(s.grid)
             .child(
                 div()
-                    .text_size(s.p(13.))
+                    .text_size(s.p(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(s.ink)
                     .child(item.event.msg_type.clone().unwrap_or_default()),
@@ -839,16 +1005,17 @@ impl Desktop {
                         .text_color(color),
                 )
             })
-            .when(
-                item.event.vbus.is_some() || item.event.ibus.is_some(),
-                |b| {
-                    b.child(
-                        self.num(bus(&item.event))
-                            .text_size(s.p(11.5))
-                            .text_color(s.muted),
-                    )
-                },
-            )
+            .when(!vi.is_empty(), |b| {
+                let hint = self.t("pdBusHint");
+                b.child(
+                    self.num(format!("V/I  {vi}"))
+                        .id("pd-detail-vi")
+                        .text_size(s.p(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(s.muted)
+                        .when(hint != "pdBusHint", |b| b.tooltip(tip(hint))),
+                )
+            })
             .child(spacer())
             .child(
                 s.button(
@@ -857,7 +1024,7 @@ impl Desktop {
                     self.t("copy"),
                     enabled(!copy.is_empty(), Kind::Flat),
                 )
-                .h(s.p(24.))
+                .h(s.p(23.))
                 .px(s.p(7.))
                 .text_size(s.p(11.5))
                 .text_color(s.muted)
@@ -867,50 +1034,147 @@ impl Desktop {
                     }))
                 }),
             );
-        let mut body = col()
-            .id(("pd-detail", index))
-            .overflow_y_scroll()
-            .track_scroll(&self.pd.detail_scroll)
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
+        let words = hex_words(&item.event, self.pd.detail.as_ref());
+        let msg_header = self
+            .pd
+            .detail
+            .as_ref()
+            .map(|meta| header_fields(meta, "Message Header", true))
+            .unwrap_or_default();
+        let ext_header = self
+            .pd
+            .detail
+            .as_ref()
+            .map(|meta| header_fields(meta, "Extended Message Header", false))
+            .unwrap_or_default();
+        let objects = self
+            .pd
+            .detail
+            .as_ref()
+            .map(object_tables)
+            .unwrap_or_default();
+        let has_tables = !words.is_empty()
+            || !msg_header.is_empty()
+            || !ext_header.is_empty()
+            || !objects.is_empty();
+        let mut stack = col()
+            .flex_none()
+            .items_start()
+            .gap(s.p(10.))
             .px(s.p(12.))
-            .py(s.p(6.))
-            .gap(s.p(4.));
-        if !raw.is_empty() {
-            body = body.child(
-                row()
-                    .flex_none()
-                    .gap(s.p(10.))
-                    .px(s.p(10.))
-                    .py(s.p(5.))
-                    .rounded(s.p(5.))
-                    .bg(s.plot_bg)
-                    .child(s.section_label("RAW").text_color(s.faint))
-                    .child(
-                        self.num(raw)
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(s.p(11.5))
-                            .text_color(s.muted),
-                    ),
-            );
-        }
-        if let Some(tree) = &self.pd.detail {
-            body = body.child(inspector(tree, s, 0, &mono, two_col, 1));
+            .py(s.p(10.));
+        if has_tables {
+            if !words.is_empty() {
+                stack = stack.child(kv_table("pd-hex", 0, &words, TableTone::Cyan, s, &mono));
+            }
+            if !msg_header.is_empty() {
+                stack = stack.child(kv_table(
+                    "pd-hdr",
+                    1,
+                    &msg_header,
+                    TableTone::Blue,
+                    s,
+                    &mono,
+                ));
+            }
+            if !ext_header.is_empty() {
+                stack = stack.child(
+                    col()
+                        .flex_none()
+                        .items_start()
+                        .gap(s.p(4.))
+                        .child(
+                            div()
+                                .text_size(s.p(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(s.muted)
+                                .child("Extended Message Header"),
+                        )
+                        .child(kv_table(
+                            "pd-ext",
+                            2,
+                            &ext_header,
+                            TableTone::Blue,
+                            s,
+                            &mono,
+                        )),
+                );
+            }
+            for (obj_idx, obj) in objects.iter().enumerate() {
+                let mut block = col().flex_none().items_start().gap(s.p(4.)).child(
+                    row()
+                        .flex_none()
+                        .gap(s.p(8.))
+                        .whitespace_nowrap()
+                        .child(
+                            div()
+                                .text_size(s.p(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(s.muted)
+                                .child(obj.title.clone()),
+                        )
+                        .when(!obj.chip.is_empty(), |b| {
+                            b.child(
+                                self.num(obj.chip.clone())
+                                    .text_size(s.p(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(s.ink),
+                            )
+                        })
+                        .when(!obj.hex.is_empty(), |b| {
+                            b.child(
+                                self.num(obj.hex.clone())
+                                    .text_size(s.p(11.5))
+                                    .text_color(s.faint),
+                            )
+                        }),
+                );
+                if !obj.fields.is_empty() {
+                    block = block.child(kv_table(
+                        "pd-obj",
+                        obj_idx + 10,
+                        &obj.fields,
+                        TableTone::Green,
+                        s,
+                        &mono,
+                    ));
+                }
+                stack = stack.child(block);
+            }
         } else {
-            body = body.child(
+            if !raw.is_empty() {
+                stack = stack.child(
+                    row()
+                        .flex_none()
+                        .gap(s.p(10.))
+                        .px(s.p(10.))
+                        .py(s.p(5.))
+                        .rounded(s.p(5.))
+                        .bg(s.plot_bg)
+                        .child(s.section_label("RAW").text_color(s.faint))
+                        .child(self.num(raw).text_size(s.p(11.5)).text_color(s.muted)),
+                );
+            }
+            stack = stack.child(
                 s.label(
                     item.event
                         .summary
                         .clone()
                         .unwrap_or_else(|| self.t("noDecodeResult")),
                 )
-                .px(s.p(6.))
-                .py(s.p(4.)),
+                .px(s.p(2.))
+                .py(s.p(2.)),
             );
         }
-        pane.child(header).child(
+        let body = col()
+            .id(("pd-detail", index))
+            .overflow_scroll()
+            .track_scroll(&self.pd.detail_scroll)
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(stack);
+        pane.child(topbar).child(
             div()
                 .relative()
                 .flex()

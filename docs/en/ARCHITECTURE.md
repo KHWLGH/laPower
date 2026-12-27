@@ -104,7 +104,7 @@ Modular USB-PD decoder (`header`, `data_msg`, `ext_msg`, `pdo`, `rdo`, `vdo`, `c
 
 POWER-Z Interface 0 Vendor Bulk + CDC control: `protocol::auth` (AES-128-ECB), `protocol::queue` (20-byte AdcQueue), `transport::bulk`, `trigger`, and bounded/cancellable `detection` (240/420 s standard/full budgets, immediate 15 s reset and 5 V check on completion or cancellation).
 
-- `TriggerSession::run_with_detection` emits snapshots keyed by device generation and request ID via `Notice::TriggerProgress`; capabilities distinguish PD from UFCS (`NUM`), and `VoltageCache` records acquisition samples for median-of-5 5 V validation within `max(200 mV, 3%)` after 500 ms settling (12 s max).
+- `TriggerSession::run_with_detection` emits snapshots keyed by device generation and request ID via `Notice::TriggerProgress`; capabilities distinguish PD from UFCS (`NUM`), and `VoltageCache` records acquisition samples for median-of-5 validation (±500 mV for 5 V `vSafe5V`, `max(200 mV, 3%)` for other targets) after 500 ms settling (12 s max).
 - PD ignores scan-embedded flags/PDOs and runs `reset → entry pd → pd pdo` independently; PD revision prefers complete non-extended `Get_Revision`, then explicit scan PD 3.0/3.1/3.2, then PDO capability floors (PPS ≥ 3.0, EPR ≥ 3.1, SPR AVS ≥ 3.2).
 
 ## HID report layout

@@ -21,13 +21,25 @@ fn format_power(volt_max_mv: u32, cur_ma: u32) -> String {
 }
 
 impl Desktop {
+    pub(super) fn protocol_logical_width(&self) -> f32 {
+        self.size.width.max(320.)
+    }
+
+    fn protocol_history_width(&self) -> f32 {
+        (self.protocol_logical_width() * 0.30).clamp(260., 360.)
+    }
+
+    /// Available logical content width inside the left protocol workspace
+    /// (`self.size.width` is already divided by `uiScalePercent` in `Desktop::render`).
     pub(super) fn protocol_pane_width(&self) -> f32 {
-        let total = if self.size.width < 800. {
-            self.size.width
+        let logical = self.protocol_logical_width();
+        let pane = if logical < 860. {
+            logical
         } else {
-            (self.size.width * 0.68).min(self.size.width - 278.)
+            logical - self.protocol_history_width() - 1.
         };
-        (total - 32.).max(240.)
+        let pad = if logical < 970. { 24. } else { 32. };
+        (pane - pad).max(240.)
     }
 
     fn options_for(&self, key: &str) -> (Vec<String>, usize) {
@@ -101,9 +113,14 @@ impl Desktop {
                 _ => 84.,
             }))
             .when(filter, |b| {
-                b.flex_1().gap(self.skin.p(4.)).px(self.skin.p(7.))
+                b.flex_1()
+                    .min_w_0()
+                    .gap(self.skin.p(4.))
+                    .px(self.skin.p(7.))
             })
-            .tooltip(shell::tip(if key == "emulation" {
+            .tooltip(shell::tip(if !unlocked {
+                self.t("triggerHistoryRunning")
+            } else if key == "emulation" {
                 items[index].clone()
             } else {
                 self.t(key)
@@ -156,15 +173,17 @@ impl Desktop {
         kind: Kind,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let ready = self.control_ready(!matches!(
-            command,
-            Command::PdmOpen { .. } | Command::PdmClose
-        ));
+        let needs_pdm = !matches!(command, Command::PdmOpen { .. } | Command::PdmClose);
+        let ready = self.control_ready(needs_pdm);
         let label = if key == "closePdm" { "close" } else { key };
-        let hint = match key {
-            "open" => "openPdm",
-            "apply" => "applyPdm",
-            _ => key,
+        let hint = if !ready {
+            self.control_disabled_reason(needs_pdm).unwrap_or(key)
+        } else {
+            match key {
+                "open" => "openPdm",
+                "apply" => "applyPdm",
+                _ => key,
+            }
         };
         self.skin
             .button(key, "", self.t(label), enabled(ready, kind))
@@ -177,31 +196,18 @@ impl Desktop {
             })
     }
 
+    /// Top commandbar matching WebView `22dbc30`: PDM controls + live V/I/P telemetry + Cancel.
+    /// The `Detection | Trigger` mode switch lives cleanly in `protocol_topbar` inside the workspace.
     fn protocol_toolbar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = self.skin;
         let config = self.config();
         let busy = self.protocol.running.is_some();
         let pdm = self.protocol.pdm;
-        let tiny = self.size.width < 680.;
+        let logical = self.protocol_logical_width();
+        let compact = logical < 900.;
+        let wrap_bar = logical < 820.;
         let status = if pdm { s.ok } else { s.faint };
 
-        // Group 1: Mode Segmented Control (Detection | Trigger)
-        let mut mode_switch = s.segments().flex_none();
-        for (detection, key) in [
-            (true, "triggerModeDetection"),
-            (false, "triggerModeTrigger"),
-        ] {
-            mode_switch = mode_switch.child(
-                s.seg(key, self.t(key), detection == self.protocol.detection)
-                    .min_w(s.p(68.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.protocol.detection = detection;
-                        cx.notify();
-                    })),
-            );
-        }
-
-        // Group 2: Device / PDM Protocol Controls (quiet borderless status + ghost actions)
         let pdm_status = row()
             .flex_none()
             .h(s.p(28.))
@@ -217,17 +223,16 @@ impl Desktop {
         let mut bar = s
             .toolbar()
             .id("protocol-controls")
-            .flex_wrap()
-            .when(tiny, |b| b.px(s.p(6.)).gap(s.p(4.)))
-            .child(mode_switch)
-            .when(!tiny, |b| b.child(s.rule()))
-            .child(pdm_status);
+            .when(wrap_bar, |b| b.flex_wrap().px(s.p(8.)).gap(s.p(4.)))
+            .child(pdm_status)
+            .when(!wrap_bar, |b| b.child(s.rule()));
 
         for key in ["pdType", "emulation", "sink"] {
             bar = bar.child(self.select_protocol_option(key, cx));
         }
 
         bar = bar
+            .when(!wrap_bar, |b| b.child(s.rule()))
             .child(self.command_button(
                 "open",
                 Command::PdmOpen {
@@ -248,22 +253,12 @@ impl Desktop {
                 cx,
             ));
 
-        if busy {
-            bar = bar.child(
-                s.button("cancel", "dismiss", self.t("cancel"), Kind::Danger)
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_command(cx))),
-            );
-        }
-
-        // Group 3: Clean Right-Aligned Tabular V/I/P Telemetry (borderless on chrome)
         let live = self.live.unwrap_or([f64::NAN; 8]);
-        let mini = self.size.width < 1040.;
-        let mut telemetry =
-            row()
-                .flex_none()
-                .h(s.p(28.))
-                .px(s.p(4.))
-                .gap(s.p(if mini { 8. } else { 11. }));
+        let mut telemetry = row()
+            .flex_none()
+            .h(s.p(28.))
+            .px(s.p(4.))
+            .gap(s.p(if compact { 7. } else { 11. }));
         for i in 0..3 {
             if i > 0 {
                 telemetry = telemetry.child(div().flex_none().w(px(1.)).h(s.p(12.)).bg(s.grid));
@@ -291,7 +286,7 @@ impl Desktop {
                             .gap(s.p(2.))
                             .child(
                                 self.num(text)
-                                    .text_size(s.p(if mini { 11.5 } else { 12.5 }))
+                                    .text_size(s.p(if compact { 11.5 } else { 12.5 }))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(s.ink),
                             )
@@ -304,13 +299,42 @@ impl Desktop {
                     ),
             );
         }
-        bar.child(spacer())
-            .when(!tiny, |b| b.child(s.rule()))
-            .child(telemetry)
+
+        if !wrap_bar {
+            bar = bar.child(spacer());
+        }
+        bar = bar.child(telemetry);
+        if busy {
+            bar = bar.child(
+                s.button("cancel", "dismiss", self.t("cancel"), Kind::Danger)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_command(cx))),
+            );
+        }
+        bar
     }
 
-    fn protocol_context_line(&self) -> Div {
+    /// Workspace topbar matching WebView `.trigger-topbar`:
+    /// left `[Detection | Trigger]` segmented switch + right applied-config & firmware status.
+    fn protocol_topbar(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
+        let mut mode_switch = s
+            .segments()
+            .flex_none()
+            .reveal_on_tab(&self.protocol.controls_scroll);
+        for (detection, key) in [
+            (true, "triggerModeDetection"),
+            (false, "triggerModeTrigger"),
+        ] {
+            mode_switch = mode_switch.child(
+                s.seg(key, self.t(key), detection == self.protocol.detection)
+                    .min_w(s.p(76.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.protocol.detection = detection;
+                        cx.notify();
+                    })),
+            );
+        }
+
         let key = match &self.protocol.context.applied_pdm {
             Some(config) if *config == self.config() => "triggerConfigApplied",
             Some(_) => "triggerConfigPending",
@@ -328,30 +352,39 @@ impl Desktop {
             _ => s.faint,
         };
         row()
+            .w_full()
+            .min_w_0()
             .flex_none()
             .flex_wrap()
+            .justify_between()
             .gap(s.p(8.))
-            .pb(s.p(8.))
+            .pb(s.p(10.))
             .border_b_1()
             .border_color(s.grid)
+            .child(mode_switch)
             .child(
                 row()
                     .flex_none()
-                    .gap(s.p(6.))
-                    .child(s.dot(status_color))
-                    .child(s.label(self.t(key)).text_size(s.p(11.5))),
-            )
-            .child(spacer())
-            .child(
-                row()
-                    .flex_none()
-                    .gap(s.p(5.))
+                    .flex_wrap()
+                    .gap(s.p(10.))
                     .child(
-                        s.label(self.t("triggerFirmware"))
-                            .text_size(s.p(11.5))
-                            .text_color(s.faint),
+                        row()
+                            .flex_none()
+                            .gap(s.p(6.))
+                            .child(s.dot(status_color))
+                            .child(s.label(self.t(key)).text_size(s.p(11.5))),
                     )
-                    .child(self.num(firmware).text_size(s.p(11.5)).text_color(s.muted)),
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap(s.p(5.))
+                            .child(
+                                s.label(self.t("triggerFirmware"))
+                                    .text_size(s.p(11.5))
+                                    .text_color(s.faint),
+                            )
+                            .child(self.num(firmware).text_size(s.p(11.5)).text_color(s.muted)),
+                    ),
             )
     }
 
@@ -456,6 +489,7 @@ impl Desktop {
         let s = self.skin;
         let mode = self.protocol.mode();
         let ready = self.control_ready(true);
+        let disabled_hint = self.control_disabled_reason(true);
         let compact_fields = self.protocol_pane_width() < 640.;
         let field_w = if compact_fields { 78. } else { 96. };
         let pos_w = if compact_fields { 52. } else { 60. };
@@ -470,6 +504,8 @@ impl Desktop {
         let hv_epr = target_mv.filter(|&mv| mv > 20_000);
 
         let mut form = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .items_end()
             .reveal_on_tab(&self.protocol.controls_scroll)
@@ -534,6 +570,11 @@ impl Desktop {
                         if steps > 0 { "+200 mV" } else { "−200 mV" },
                         enabled(ready, Kind::Plain),
                     )
+                    .when(!ready, |b| {
+                        b.bg(s.bg)
+                            .border_color(s.grid)
+                            .when_some(disabled_hint, |b, key| b.tooltip(shell::tip(self.t(key))))
+                    })
                     .when(ready, |b| {
                         b.on_click(cx.listener(move |this, _, _, cx| {
                             this.command(Command::Qc3Adjust { steps }, cx)
@@ -570,7 +611,7 @@ impl Desktop {
         } else {
             Kind::Primary
         };
-        form = form.child(spacer()).child(
+        form = form.child(
             s.button(
                 "trigger",
                 "flash",
@@ -578,6 +619,11 @@ impl Desktop {
                 enabled(ready, trigger_kind),
             )
             .min_w(s.p(86.))
+            .when(!ready, |b| {
+                b.bg(s.bg)
+                    .border_color(s.grid)
+                    .when_some(disabled_hint, |b, key| b.tooltip(shell::tip(self.t(key))))
+            })
             .when(ready, |b| {
                 b.on_click(
                     cx.listener(|this, _, _, cx| match this.request_command(cx) {
@@ -589,25 +635,42 @@ impl Desktop {
         );
 
         col()
+            .w_full()
+            .min_w_0()
             .gap(s.p(16.))
             .flex_none()
             .child(
                 col()
+                    .w_full()
+                    .min_w_0()
                     .gap(s.p(10.))
                     .flex_none()
                     .child(
                         row()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .justify_between()
                             .reveal_on_tab(&self.protocol.controls_scroll)
                             .gap(s.p(6.))
                             .child(s.heading(self.t("voltageTrigger")))
-                            .child(spacer())
-                            .child(self.command_button("readPdo", Command::PdPdo, Kind::Plain, cx))
-                            .child(self.command_button(
-                                "protocolReset",
-                                Command::Reset,
-                                Kind::Plain,
-                                cx,
-                            )),
+                            .child(
+                                row()
+                                    .flex_none()
+                                    .gap(s.p(6.))
+                                    .child(self.command_button(
+                                        "readPdo",
+                                        Command::PdPdo,
+                                        Kind::Plain,
+                                        cx,
+                                    ))
+                                    .child(self.command_button(
+                                        "protocolReset",
+                                        Command::Reset,
+                                        Kind::Plain,
+                                        cx,
+                                    )),
+                            ),
                     )
                     .child(form),
             )
@@ -754,6 +817,8 @@ impl Desktop {
         let position = self.value("position", cx).parse::<u8>().ok();
         let mode = self.protocol.mode();
         let header = row()
+            .w_full()
+            .min_w_0()
             .gap(s.p(8.))
             .child(s.section_label(self.t("pdoList")).text_color(s.ink))
             .when(!empty, |b| {
@@ -771,36 +836,44 @@ impl Desktop {
                 )
             });
         if empty {
-            return col().gap(s.p(8.)).flex_none().child(header).child(
-                col()
-                    .justify_center()
-                    .items_center()
-                    .min_h(s.p(88.))
-                    .px(s.p(16.))
-                    .py(s.p(20.))
-                    .border_t_1()
-                    .border_color(s.grid)
-                    .child(
-                        div()
-                            .text_size(s.p(12.))
-                            .text_color(s.faint)
-                            .text_center()
-                            .child(self.t("triggerPdoEmpty")),
-                    ),
-            );
+            return col()
+                .w_full()
+                .min_w_0()
+                .gap(s.p(8.))
+                .flex_none()
+                .child(header)
+                .child(
+                    col()
+                        .w_full()
+                        .min_w_0()
+                        .justify_center()
+                        .items_center()
+                        .min_h(s.p(88.))
+                        .px(s.p(16.))
+                        .py(s.p(20.))
+                        .border_t_1()
+                        .border_color(s.grid)
+                        .child(
+                            div()
+                                .text_size(s.p(12.))
+                                .text_color(s.faint)
+                                .text_center()
+                                .child(self.t("triggerPdoEmpty")),
+                        ),
+                );
         }
         let cols = if self.protocol_pane_width() >= 560. {
             2
         } else {
             1
         };
-        let mut group = s.card().flex_none();
+        let mut group = s.card().w_full().min_w_0().flex_none();
         let items: Vec<(usize, &TriggerPdo)> = self.protocol.pdos.iter().enumerate().collect();
         for (row_idx, chunk) in items.chunks(cols).enumerate() {
             if row_idx > 0 {
                 group = group.child(s.inset_divider());
             }
-            let mut line = row().w_full().flex_none();
+            let mut line = row().w_full().min_w_0().flex_none();
             for (col_idx, &(index, pdo)) in chunk.iter().enumerate() {
                 if col_idx > 0 {
                     line = line.child(div().flex_none().w(px(1.)).h(s.p(22.)).bg(s.grid));
@@ -815,12 +888,20 @@ impl Desktop {
             }
             group = group.child(line);
         }
-        col().gap(s.p(8.)).flex_none().child(header).child(group)
+        col()
+            .w_full()
+            .min_w_0()
+            .gap(s.p(8.))
+            .flex_none()
+            .child(header)
+            .child(group)
     }
 
     fn advanced_commands(&mut self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let mut page = col()
+            .w_full()
+            .min_w_0()
             .gap(s.p(8.))
             .pl(s.p(10.))
             .border_l_1()
@@ -837,8 +918,12 @@ impl Desktop {
                 "payload" => self.t("triggerPdDataHex"),
                 _ => String::new(),
             };
-            let ready = self.control_ready(id != "command");
+            let needs_pdm = id != "command";
+            let ready = self.control_ready(needs_pdm);
+            let disabled_hint = self.control_disabled_reason(needs_pdm);
             let mut line = row()
+                .w_full()
+                .min_w_0()
                 .reveal_on_tab(&self.protocol.controls_scroll)
                 .gap(s.p(6.))
                 .flex_wrap()
@@ -846,11 +931,18 @@ impl Desktop {
                     id,
                     initial,
                     placeholder,
-                    if initial.is_empty() { 260. } else { 110. },
+                    if initial.is_empty() { 240. } else { 110. },
                     cx,
                 ))
                 .child(
                     s.button(key, "", self.t(key), enabled(ready, Kind::Plain))
+                        .when(!ready, |b| {
+                            b.bg(s.bg)
+                                .border_color(s.grid)
+                                .when_some(disabled_hint, |b, reason| {
+                                    b.tooltip(shell::tip(self.t(reason)))
+                                })
+                        })
                         .when(ready, |b| {
                             b.on_click(cx.listener(move |this, _, _, cx| {
                                 let text = this.value(id, cx);
@@ -887,7 +979,7 @@ impl Desktop {
                 line = line.child(self.command_button(
                     "Get_Source_Cap",
                     Command::PdCmd { cmd: 7 },
-                    Kind::Flat,
+                    Kind::Plain,
                     cx,
                 ));
             }
@@ -899,7 +991,7 @@ impl Desktop {
                         volt_mv: None,
                         cur_ma: None,
                     },
-                    Kind::Flat,
+                    Kind::Plain,
                     cx,
                 ));
             }
@@ -919,16 +1011,22 @@ impl Desktop {
         } else {
             None
         };
-        let narrow = self.size.width < 800.;
+        let logical = self.protocol_logical_width();
+        let narrow = logical < 860.;
+        let pad_x = if logical < 970. { 12. } else { 16. };
         let mut content = col()
             .flex_none()
-            .px(s.p(if self.size.width < 970. { 12. } else { 18. }))
+            .w_full()
+            .min_w_0()
+            .px(s.p(pad_x))
             .py(s.p(12.))
             .gap(s.p(12.))
-            .child(self.protocol_context_line());
+            .child(self.protocol_topbar(cx));
         if let Some(key) = banner {
             content = content.child(
                 row()
+                    .w_full()
+                    .min_w_0()
                     .flex_none()
                     .gap(s.p(8.))
                     .px(s.p(10.))
@@ -936,7 +1034,7 @@ impl Desktop {
                     .bg(s.tint)
                     .rounded(s.p(6.))
                     .child(s.icon("info", 14.).text_color(s.hot))
-                    .child(s.label(self.t(key)).text_color(s.ink)),
+                    .child(s.label(self.t(key)).flex_1().min_w_0().text_color(s.ink)),
             );
         }
         content = content.child(if self.protocol.detection {
@@ -949,6 +1047,7 @@ impl Desktop {
             return col()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .bg(s.panel)
                 .child(self.protocol_toolbar(cx))
                 .child(
@@ -958,10 +1057,13 @@ impl Desktop {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
+                        .min_w_0()
                         .child(
                             col()
                                 .id("protocol-stack")
+                                .w_full()
                                 .min_h_0()
+                                .min_w_0()
                                 .flex_1()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.protocol.controls_scroll)
@@ -970,6 +1072,7 @@ impl Desktop {
                                 .child(
                                     div()
                                         .w_full()
+                                        .min_w_0()
                                         .flex_none()
                                         .h(s.p(380.))
                                         .child(self.history_view(cx)),
@@ -979,6 +1082,7 @@ impl Desktop {
                 );
         }
 
+        let hist_w = self.protocol_history_width();
         let left = s.dock_panel().flex_1().h_full().min_w_0().child(
             div()
                 .relative()
@@ -990,6 +1094,7 @@ impl Desktop {
                 .child(
                     col()
                         .id("control-panel")
+                        .w_full()
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
@@ -1003,6 +1108,7 @@ impl Desktop {
         col()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .bg(s.panel)
             .child(self.protocol_toolbar(cx))
             .child(
@@ -1017,8 +1123,8 @@ impl Desktop {
                         div()
                             .flex_none()
                             .h_full()
-                            .w(relative(0.32))
-                            .min_w(s.p(278.))
+                            .w(s.p(hist_w))
+                            .min_w_0()
                             .child(self.history_view(cx)),
                     ),
             )

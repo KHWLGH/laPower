@@ -104,7 +104,7 @@ flowchart TB
 
 Interface 0 Vendor Bulk 与 CDC 串口控制：`protocol::auth`（AES-128-ECB）、`protocol::queue`（20 字节 AdcQueue）、`transport::bulk`（连接、认证、StartGraph/StopGraph）、`trigger`（CDC 命令）及 `detection`（有时限可取消的扫描/回退/补探状态机，普通/完整预算 240/420 秒，正常结束或取消后 15 秒内复位并验证 5 V）。
 
-- `TriggerSession::run_with_detection` 通过 `Notice::TriggerProgress` 传递绑定设备代次和请求 ID 的快照；协议能力项区分 PD 与 UFCS（保留 `NUM` 编号），`VoltageCache` 仅由唯一 Bulk 采集线程写入并用 5 个新鲜样本中位数按 `max(200 mV, 3%)` 校验（500 ms 稳定期、最长 12 秒）。
+- `TriggerSession::run_with_detection` 通过 `Notice::TriggerProgress` 传递绑定设备代次和请求 ID 的快照；协议能力项区分 PD 与 UFCS（保留 `NUM` 编号），`VoltageCache` 仅由唯一 Bulk 采集线程写入并用 5 个新鲜样本中位数校验（5 V `vSafe5V` 容差 ±500 mV，其余目标按 `max(200 mV, 3%)`，500 ms 稳定期、最长 12 秒）。
 - 检测忽略列表扫描中的 PD 状态，独立执行 `reset → entry pd → pd pdo`；PD 版本优先采用完整非扩展 `Get_Revision` 帧，其次为扫描明确声明的 PD 3.0/3.1/3.2，最后为结构化 PDO 下限（PPS ≥ 3.0、EPR ≥ 3.1、SPR AVS ≥ 3.2）。
 
 ## HID 报文布局

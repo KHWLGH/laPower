@@ -18,6 +18,7 @@ pub(super) struct Field {
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
     dragging: bool,
+    invalid: bool,
     skin: Skin,
 }
 
@@ -275,7 +276,13 @@ impl Render for Field {
             .track_focus(&focus)
             .cursor_text()
             .border_1()
-            .border_color(if focused { s.hot } else { s.line })
+            .border_color(if self.invalid {
+                s.danger
+            } else if focused {
+                s.hot
+            } else {
+                s.line
+            })
             .rounded(s.p(5.))
             .on_key_down(cx.listener(Self::keyboard))
             .on_mouse_down(
@@ -411,6 +418,18 @@ impl Desktop {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.field_with_state(key, value, hint, width, false, cx)
+    }
+
+    pub(super) fn field_with_state(
+        &mut self,
+        key: &'static str,
+        value: impl Into<String>,
+        hint: impl Into<SharedString>,
+        width: f32,
+        invalid: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let s = self.skin;
         let hint = hint.into();
         if !self.fields.contains_key(key) {
@@ -425,6 +444,7 @@ impl Desktop {
                 focus: cx.focus_handle().tab_stop(true),
                 layout: None,
                 dragging: false,
+                invalid,
                 skin: s,
             });
             cx.subscribe(&editor, move |this, editor, _: &Edited, cx| {
@@ -432,8 +452,9 @@ impl Desktop {
                 match key {
                     "pdFilter" => this.filter_pd(text, cx),
                     "fontSearch" => this.filter_fonts(cx),
-                    "historySearch" | "position" => cx.notify(),
-                    _ if dialog::COLOR.contains(&key) => cx.notify(),
+                    "historySearch" | "position" | "number" => cx.notify(),
+                    "condition" | "duration" => this.sync_auto_pause_field(key, &text, cx),
+                    "tempIp" | "tempPort" => this.sync_temp_field(key, &text, cx),
                     _ => {}
                 }
             })
@@ -444,6 +465,7 @@ impl Desktop {
         field.update(cx, |field, _| {
             field.skin = s;
             field.hint = hint;
+            field.invalid = invalid;
         });
         div().flex_none().w(s.p(width)).child(field)
     }

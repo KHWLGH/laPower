@@ -283,20 +283,24 @@ impl Desktop {
             (Page::Pd, "pdAnalysis", "flash"),
             (Page::Protocol, "protocolControl", "options"),
         ];
+        let height = if cfg!(target_os = "macos") {
+            px(40.).max(s.p(40.))
+        } else {
+            s.p(40.)
+        };
+        let pad_left = if cfg!(target_os = "macos") {
+            px(78.).max(s.p(78.))
+        } else {
+            s.p(if mini { 4. } else { 10. })
+        };
         let mut bar = row()
             .flex_none()
-            .h(s.p(40.))
+            .h(height)
             .w_full()
             .bg(s.chrome)
             .border_b_1()
             .border_color(s.line)
-            .pl(s.p(if cfg!(target_os = "macos") {
-                78.
-            } else if mini {
-                4.
-            } else {
-                10.
-            }))
+            .pl(pad_left)
             .gap(s.p(if mini { 1. } else { 2. }));
         for (page, key, icon) in pages {
             let selected = self.page == page;
@@ -491,6 +495,7 @@ impl Desktop {
                 bar = bar.child(
                     row()
                         .id(key)
+                        .group(key)
                         .flex_none()
                         .justify_center()
                         .h_full()
@@ -504,15 +509,31 @@ impl Desktop {
                                 WindowControlArea::Drag => {}
                             }))
                         })
-                        .tooltip(tip(self.t(key)))
+                        .when(!cfg!(windows), |b| b.tooltip(tip(self.t(key))))
+                        .text_color(s.muted)
                         .hover(move |b| {
                             if close {
-                                b.bg(s.danger).text_color(white())
+                                b.bg(s.danger).text_color(s.on_accent)
                             } else {
-                                b.bg(s.hover)
+                                b.bg(s.hover).text_color(s.ink)
                             }
                         })
-                        .child(s.icon(icon, 14.)),
+                        .active(move |b| {
+                            if close {
+                                b.bg(s.danger.opacity(0.86)).text_color(s.on_accent)
+                            } else {
+                                b.bg(s.hover).text_color(s.ink)
+                            }
+                        })
+                        .child(
+                            svg()
+                                .path(icon)
+                                .flex_none()
+                                .size(s.p(14.))
+                                .group_hover(key, move |b| {
+                                    b.text_color(if close { s.on_accent } else { s.ink })
+                                }),
+                        ),
                 );
             }
         }

@@ -144,24 +144,29 @@ pub(crate) fn run(
     }
     runner.emit();
     let outcome = runner.detect(plus);
-    let completion = if let Err(error) = outcome {
-        runner.report.diagnostics.push(format!("{error:#}"));
-        if stop.is_set() {
-            "cancelled"
-        } else if Instant::now() >= runner.deadline {
-            "timeout"
-        } else {
-            "failed"
+    let completion = match outcome {
+        Err(error) => {
+            runner.report.diagnostics.push(format!("{error:#}"));
+            if stop.is_set() {
+                "cancelled"
+            } else if Instant::now() >= runner.deadline {
+                "timeout"
+            } else {
+                "failed"
+            }
         }
-    } else if runner.report.results[..requested].iter().all(|r| {
-        matches!(
-            r.state,
-            DetectionState::Supported | DetectionState::Unsupported
-        )
-    }) {
-        "complete"
-    } else {
-        "partial"
+        Ok(scan_completed)
+            if scan_completed
+                && runner.report.results[..requested].iter().all(|r| {
+                    matches!(
+                        r.state,
+                        DetectionState::Supported | DetectionState::Unsupported
+                    )
+                }) =>
+        {
+            "complete"
+        }
+        Ok(_) => "partial",
     };
     if matches!(completion, "complete" | "partial") {
         if let Some(version) = runner.reported_pd_version {
@@ -308,9 +313,9 @@ impl<I: DetectionIo> Runner<'_, I> {
         Ok(complete)
     }
 
-    fn detect(&mut self, plus: bool) -> Result<()> {
+    fn detect(&mut self, plus: bool) -> Result<bool> {
         let legacy = plus && self.report.pdm_version.as_deref() == Some("1.0");
-        if plus {
+        let scan_completed = if plus {
             self.report.phase = "extended_scan".into();
             let extended_completed = self.scan(true)?;
             if !extended_completed {
@@ -319,15 +324,28 @@ impl<I: DetectionIo> Runner<'_, I> {
                 self.report
                     .diagnostics
                     .push("entry list+ did not report done; running entry list".into());
-                if !self.scan(false)? {
-                    bail!("entry list did not report done after extended-scan fallback");
+                let standard_completed = self.scan(false)?;
+                if !standard_completed {
+                    self.report.diagnostics.push(
+                        "entry list did not report done after extended-scan fallback; probing remaining protocols"
+                            .into(),
+                    );
                 }
+                standard_completed
+            } else {
+                true
             }
         } else {
-            if !self.scan(false)? {
-                bail!("entry list did not report done");
+            let standard_completed = self.scan(false)?;
+            if !standard_completed {
+                self.report.fallback_used = true;
+                self.report.phase = "fallback".into();
+                self.report
+                    .diagnostics
+                    .push("entry list did not report done; probing remaining protocols".into());
             }
-        }
+            standard_completed
+        };
         if plus && !legacy {
             for result in &mut self.report.results[STANDARD_COUNT..] {
                 if !matches!(
@@ -390,12 +408,22 @@ impl<I: DetectionIo> Runner<'_, I> {
                 .saturating_duration_since(Instant::now())
                 .min(Duration::from_secs(12)),
         );
-        let verified = verification.status == "verified";
+        let status = verification.status.clone();
         self.report.reset_verification = Some(verification);
-        if !verified {
-            bail!("Final reset voltage was not verified");
+        if self.stop.is_set() {
+            bail!("Detection cancelled");
         }
-        Ok(())
+        match status.as_str() {
+            "verified" => Ok(scan_completed),
+            "unavailable" => {
+                self.report.diagnostics.push(
+                    "Final 5V reset command succeeded, but voltage confirmation was unavailable"
+                        .into(),
+                );
+                Ok(scan_completed)
+            }
+            _ => bail!("Final reset voltage was not verified"),
+        }
     }
 
     pub(super) fn probe(&mut self, id: &str) -> Result<()> {

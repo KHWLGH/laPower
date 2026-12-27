@@ -55,7 +55,11 @@ impl VoltageCache {
         }
         values.sort_unstable();
         let measured_mv = values[2];
-        let tolerance = 200.max(target_mv * 3 / 100);
+        let tolerance = if target_mv == 5000 {
+            500
+        } else {
+            200.max(target_mv * 3 / 100)
+        };
         VoltageVerification {
             status: if measured_mv.abs_diff(target_mv) <= tolerance {
                 "verified"
@@ -154,6 +158,41 @@ mod tests {
             cache.record(since + Duration::from_millis(500 + n as u64 * 100), mv);
         }
         assert_eq!(cache.evaluate(5000, since).status, "verified");
+    }
+
+    #[test]
+    fn five_volt_verification_accepts_vsafe5v_range_and_rejects_out_of_range() {
+        let since = Instant::now();
+        for (mv, expected) in [
+            (4000, "mismatch"),
+            (4499, "mismatch"),
+            (4500, "verified"),
+            (5000, "verified"),
+            (5251, "verified"),
+            (5500, "verified"),
+            (5501, "mismatch"),
+            (9000, "mismatch"),
+        ] {
+            let cache = VoltageCache::default();
+            for n in 0..5 {
+                cache.record(since + Duration::from_millis(500 + n * 100), mv);
+            }
+            let result = cache.evaluate(5000, since);
+            assert_eq!(result.status, expected, "measured {mv} mV");
+            assert!(
+                result.detail.contains("tolerance 500 mV"),
+                "unexpected detail: {}",
+                result.detail
+            );
+        }
+        // Non-5V targets keep tight max(200 mV, 3%) tolerance (9000 mV -> 270 mV).
+        let cache = VoltageCache::default();
+        for n in 0..5 {
+            cache.record(since + Duration::from_millis(500 + n * 100), 9350);
+        }
+        let non_5v = cache.evaluate(9000, since);
+        assert_eq!(non_5v.status, "mismatch");
+        assert!(non_5v.detail.contains("tolerance 270 mV"));
     }
 
     #[test]

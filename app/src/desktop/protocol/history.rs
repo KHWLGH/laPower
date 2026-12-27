@@ -128,6 +128,7 @@ impl Desktop {
 
     fn history_entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
+        let running = entry.status == "triggerHistoryRunning";
         let status = match entry.status {
             "triggerHistorySuccess" => s.ok,
             "triggerHistoryFailure" => s.danger,
@@ -146,26 +147,35 @@ impl Desktop {
                 | Command::Qc3Adjust { .. }
         ) && self.protocol.running.is_none();
         let mut card = col()
+            .w_full()
+            .min_w_0()
             .flex_none()
             .gap(s.p(4.))
             .py(s.p(10.))
             .px(s.p(12.))
             .child(
                 row()
+                    .w_full()
+                    .min_w_0()
                     .gap(s.p(8.))
                     .child(
                         self.num(entry.time.clone())
+                            .flex_none()
                             .text_size(s.p(11.))
                             .text_color(s.faint),
                     )
                     .child(spacer())
-                    .child(
-                        self.num(format!("{} ms", entry.elapsed))
-                            .text_size(s.p(11.))
-                            .text_color(s.faint),
-                    )
+                    .when(!running, |b| {
+                        b.child(
+                            self.num(format!("{} ms", entry.elapsed))
+                                .flex_none()
+                                .text_size(s.p(11.))
+                                .text_color(s.faint),
+                        )
+                    })
                     .child(
                         div()
+                            .flex_none()
                             .text_size(s.p(11.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(status)
@@ -174,6 +184,8 @@ impl Desktop {
             )
             .child(
                 self.num(text.clone())
+                    .w_full()
+                    .min_w_0()
                     .text_size(s.p(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(s.ink),
@@ -181,18 +193,27 @@ impl Desktop {
         if entry.truncated {
             card = card.child(
                 s.label(self.t("triggerHistoryTruncated"))
+                    .w_full()
+                    .min_w_0()
                     .text_size(s.p(11.))
                     .text_color(s.warn),
             );
         }
         let show_label = !entry.progress.is_empty() && !entry.reply.is_empty();
-        for (label, body) in [
+        for (part, (label, body)) in [
             ("triggerHistoryProgress", &entry.progress),
             ("triggerHistoryReply", &entry.reply),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if !body.is_empty() {
+                let body_text = body.trim_end().to_owned();
+                let tall = body_text.lines().count() > 6 || body_text.len() > 360;
                 card = card.child(
                     col()
+                        .w_full()
+                        .min_w_0()
                         .gap(s.p(2.))
                         .ml(s.p(2.))
                         .pl(s.p(9.))
@@ -203,15 +224,26 @@ impl Desktop {
                             b.child(s.section_label(self.t(label)).text_color(s.faint))
                         })
                         .child(
-                            self.num(body.trim_end().to_owned())
-                                .text_size(s.p(11.5))
-                                .text_color(s.muted),
+                            div()
+                                .id(("history-body", index * 2 + part))
+                                .w_full()
+                                .min_w_0()
+                                .when(tall, |b| b.max_h(s.p(148.)).overflow_y_scroll())
+                                .child(
+                                    self.num(body_text)
+                                        .w_full()
+                                        .min_w_0()
+                                        .text_size(s.p(11.5))
+                                        .text_color(s.muted),
+                                ),
                         ),
                 );
             }
         }
         card.child(
             row()
+                .w_full()
+                .min_w_0()
                 .reveal_on_tab(&self.protocol.history_scroll)
                 .gap(s.p(6.))
                 .pt(s.p(2.))
@@ -255,6 +287,15 @@ impl Desktop {
         let s = self.skin;
         let count = self.protocol.history.len();
         let query = self.value("historySearch", cx).to_lowercase();
+        let filter_key = (
+            self.protocol.command_filter.clone(),
+            self.protocol.status,
+            query.clone(),
+        );
+        if self.protocol.last_history_filter != filter_key {
+            self.protocol.last_history_filter = filter_key;
+            self.protocol.history_scroll.set_offset(Point::default());
+        }
         let can_export = !self.files.busy && count > 0;
         let can_clear = self.protocol.running.is_none() && count > 0;
         let filter = self
@@ -265,9 +306,12 @@ impl Desktop {
                 200.,
                 cx,
             )
-            .w_full();
+            .w_full()
+            .min_w_0();
         let mut list = col()
             .id("history-entries")
+            .w_full()
+            .min_w_0()
             .overflow_y_scroll()
             .track_scroll(&self.protocol.history_scroll)
             .min_h_0()
@@ -298,6 +342,8 @@ impl Desktop {
         if shown == 0 {
             list = list.child(
                 col()
+                    .w_full()
+                    .min_w_0()
                     .flex_1()
                     .items_center()
                     .justify_center()
@@ -319,6 +365,8 @@ impl Desktop {
             .t("triggerHistoryCount")
             .replace("{count}", &count.to_string());
         let header = row()
+            .w_full()
+            .min_w_0()
             .gap(s.p(2.))
             .child(
                 s.heading(self.t("triggerHistoryTitle"))
@@ -375,6 +423,7 @@ impl Desktop {
                             this.protocol.history.clear();
                             this.protocol.command_filter.clear();
                             this.protocol.status = 0;
+                            this.protocol.history_scroll.set_offset(Point::default());
                             this.fill_field("historySearch", String::new(), cx);
                             cx.notify();
                         }))
@@ -382,8 +431,11 @@ impl Desktop {
             );
         s.dock_panel()
             .size_full()
+            .min_w_0()
             .child(
                 col()
+                    .w_full()
+                    .min_w_0()
                     .flex_none()
                     .px(s.p(12.))
                     .py(s.p(10.))
@@ -394,6 +446,8 @@ impl Desktop {
                     .child(header)
                     .child(
                         row()
+                            .w_full()
+                            .min_w_0()
                             .gap(s.p(6.))
                             .child(self.select_protocol_option("triggerHistoryCommandFilter", cx))
                             .child(self.select_protocol_option("triggerHistoryStatusFilter", cx)),
@@ -407,6 +461,7 @@ impl Desktop {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .child(list)
                     .child(s.scrollbar(&self.protocol.history_scroll, cx)),
             )

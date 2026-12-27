@@ -121,10 +121,49 @@ pub(super) fn popup(
         anchored()
             .anchor(origin)
             .attach(anchor, target)
-            .offset(point(px(0.), s.p(5.)))
+            .offset(point(px(0.), s.p(3.)))
             .snap_to_window_with_margin(s.p(8.))
             .child(content),
     )
+}
+
+/// Unified lightweight anchored popover shell sharing the same visual grammar
+/// as [`Dropdown`] (no window titlebar, no `×` button, no modal footer).
+pub(super) fn popover_frame(
+    id: usize,
+    width: f32,
+    compact_pad: bool,
+    anchor: Bounds<Pixels>,
+    body: impl IntoElement,
+    view: &Desktop,
+    cx: &Context<Desktop>,
+) -> Div {
+    let s = view.skin;
+    let pad = s.p(if compact_pad { 6. } else { 10. });
+    let frame = col()
+        .id(("panel", id))
+        .tab_group()
+        .track_focus(&view.dialog_focus)
+        .w(s.p(width.min(view.size.width - 20.)))
+        .max_h(view.popup_height(anchor))
+        .bg(s.raised)
+        .border_1()
+        .border_color(s.line_strong)
+        .rounded(s.p(6.))
+        .shadow_md()
+        .occlude()
+        .child(measure_bounds(view.form.bounds.clone()))
+        .child(
+            div()
+                .id(("dialog-content", id))
+                .overflow_y_scroll()
+                .track_scroll(&view.form.scroll)
+                .min_h_0()
+                .p(pad)
+                .child(body),
+        )
+        .child(s.scrollbar(&view.form.scroll, cx));
+    popup(anchor, view, frame, PopupKind::Form, cx)
 }
 
 pub(super) struct OptionRow {
@@ -415,8 +454,8 @@ impl Dropdown {
             .bg(s.raised)
             .border_1()
             .border_color(s.line_strong)
-            .rounded(s.p(7.))
-            .shadow_lg()
+            .rounded(s.p(6.))
+            .shadow_md()
             .child(list)
             .child(s.scrollbar(&self.scroll, cx));
         popup(self.anchor, view, frame, PopupKind::Menu, cx)

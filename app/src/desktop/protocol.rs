@@ -13,7 +13,7 @@ use crate::events::TriggerUpdate;
 use crate::km003c_session::trigger_worker;
 use km003c::types::{DetectionState, ProtocolDetection, TriggerContext};
 use km003c::{DetectionReport, PdmConfig, TriggerCommand as Command, TriggerPdo};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
 const PROTOCOLS: [(&str, &str); 11] = [
@@ -107,7 +107,9 @@ pub(super) struct Protocol {
     pub(super) detection: bool,
     pub report: Option<DetectionReport>,
     pub scan_meta: String,
-    evidence: Option<usize>,
+    evidence: HashSet<String>,
+    scanning: bool,
+    diagnostics_open: bool,
     controls_scroll: ScrollHandle,
     history_scroll: ScrollHandle,
     advanced: bool,
@@ -121,6 +123,7 @@ pub(super) struct Protocol {
     fixed: usize,
     command_filter: String,
     status: usize,
+    last_history_filter: (String, usize, String),
     history: VecDeque<Entry>,
     next_id: u64,
     running: Option<String>,
@@ -143,12 +146,29 @@ impl Protocol {
         self.context = Default::default();
         self.pdos.clear();
         self.report = None;
-        self.evidence = None;
+        self.evidence.clear();
+        self.scanning = false;
+        self.diagnostics_open = false;
         if self.running.take().is_some() {
             if let Some(entry) = self.history.front_mut() {
                 entry.status = "triggerHistoryFailure";
                 entry.elapsed = entry.started.elapsed().as_millis();
             }
+        }
+    }
+
+    fn merge_context(&mut self, incoming: &TriggerContext) {
+        if incoming.firmware_version.is_some() {
+            self.context.firmware_version = incoming.firmware_version.clone();
+        }
+        if incoming.firmware_diagnostic.is_some() {
+            self.context.firmware_diagnostic = incoming.firmware_diagnostic.clone();
+        }
+        if incoming.pdm_version.is_some() {
+            self.context.pdm_version = incoming.pdm_version.clone();
+        }
+        if incoming.applied_pdm.is_some() {
+            self.context.applied_pdm = incoming.applied_pdm.clone();
         }
     }
 
@@ -209,6 +229,20 @@ impl Desktop {
             && !self.closing
     }
 
+    pub(super) fn control_disabled_reason(&self, needs_pdm: bool) -> Option<&'static str> {
+        if !self.connection.connected() {
+            Some("triggerAvailableBanner")
+        } else if !self.connection.controls() {
+            Some("triggerUnsupportedBanner")
+        } else if self.connection.busy || self.protocol.running.is_some() {
+            Some("triggerHistoryRunning")
+        } else if needs_pdm && !self.protocol.pdm {
+            Some("triggerNeedPdm")
+        } else {
+            None
+        }
+    }
+
     fn command(&mut self, command: Command, cx: &mut Context<Self>) {
         let needs_pdm = !matches!(
             command,
@@ -220,6 +254,7 @@ impl Desktop {
         let Some(generation) = self.connection.generation else {
             return;
         };
+        let is_scan = matches!(command, Command::List { .. });
         let timeout = match command {
             Command::List { plus: true } => 450,
             Command::List { plus: false } => 270,
@@ -238,8 +273,14 @@ impl Desktop {
         }
         if context_change {
             protocol.report = None;
-            protocol.evidence = None;
+            protocol.evidence.clear();
+            protocol.diagnostics_open = false;
             protocol.context = Default::default();
+        }
+        if is_scan {
+            protocol.detection = true;
+            protocol.scanning = true;
+            protocol.diagnostics_open = false;
         }
         protocol.next_id += 1;
         let id = format!("{generation}-{}", protocol.next_id);
@@ -247,6 +288,7 @@ impl Desktop {
         protocol.timed_out = false;
         protocol.cancelled = false;
         protocol.history.push_front(Entry::new(&command));
+        protocol.history_scroll.set_offset(Point::default());
         protocol.trim();
         // Queue before returning to the event loop so Cancel cannot be lost
         // while a background job is still waiting for a worker.
@@ -276,6 +318,7 @@ impl Desktop {
                     return;
                 }
                 this.protocol.running = None;
+                this.protocol.scanning = false;
                 let protocol = &mut this.protocol;
                 let entry = protocol.history.front_mut().unwrap();
                 entry.elapsed = entry.started.elapsed().as_millis();
@@ -299,6 +342,7 @@ impl Desktop {
                                     }
                                     .into(),
                                 );
+                                report.active = None;
                             }
                         }
                         this.alert(error, cx);
@@ -343,9 +387,10 @@ impl Desktop {
                                     | "ufcs"
                             )
                         {
-                            entry
-                                .reply
-                                .push_str(&format!("\n{}", this.prefs.t("triggerAcknowledged")));
+                            if !entry.reply.is_empty() {
+                                entry.reply.push('\n');
+                            }
+                            entry.reply.push_str(&this.prefs.t("triggerAcknowledged"));
                         }
                         if let Some(verification) = outcome.reset_verification {
                             let key = if verification.status == "verified" {
@@ -353,13 +398,25 @@ impl Desktop {
                             } else {
                                 "triggerResetUnconfirmed"
                             };
-                            entry.reply.push_str(&format!(
-                                "\n{}  {}",
-                                this.prefs.t(key),
-                                verification.detail
-                            ));
+                            let detail = verification.detail.trim();
+                            let summary = if detail.is_empty() {
+                                this.prefs.t(key)
+                            } else {
+                                format!("{}  {detail}", this.prefs.t(key))
+                            };
+                            if entry.reply.trim().is_empty() || entry.reply.trim() == detail {
+                                entry.reply = summary;
+                            } else {
+                                entry.reply.push('\n');
+                                entry.reply.push_str(&summary);
+                            }
                         }
+                        let reset_alert = (outcome.code.as_deref() == Some("reset_unconfirmed")
+                            && outcome.detection.is_none())
+                        .then(|| entry.reply.clone());
+                        let mut report_pdos = Vec::new();
                         if let Some(report) = outcome.detection {
+                            report_pdos = report.pdos.clone();
                             protocol.report = Some(report);
                         } else if entry.kind == "list" {
                             if let Some(report) = &mut protocol.report {
@@ -373,17 +430,24 @@ impl Desktop {
                                     "failed"
                                 };
                                 report.completion = Some(state.into());
+                                report.active = None;
+                                report_pdos = report.pdos.clone();
                             }
                         }
                         if !outcome.pdos.is_empty()
                             && (entry.kind != "pd_req" || protocol.pdos.is_empty())
                         {
                             protocol.pdos = outcome.pdos;
+                        } else if !report_pdos.is_empty() && protocol.pdos.is_empty() {
+                            protocol.pdos = report_pdos;
                         }
                         protocol.pdm = outcome.pdm_open;
                         protocol.context = outcome.context;
                         if !protocol.pdm || entry.kind == "raw" {
                             protocol.pdos.clear();
+                        }
+                        if let Some(message) = reset_alert {
+                            this.alert(message, cx);
                         }
                     }
                 }
@@ -407,6 +471,7 @@ impl Desktop {
         if !self.control_ready(true) {
             return;
         }
+        self.protocol.detection = true;
         self.protocol.report = None;
         let device = self
             .connection
@@ -419,7 +484,8 @@ impl Desktop {
             self.t(if full { "fullScan" } else { "scan" }),
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
         );
-        self.protocol.evidence = None;
+        self.protocol.evidence.clear();
+        self.protocol.diagnostics_open = false;
         self.command(Command::List { plus: full }, cx);
     }
 
@@ -431,7 +497,9 @@ impl Desktop {
         self.protocol.context = Default::default();
         self.protocol.pdos.clear();
         self.protocol.report = None;
-        self.protocol.evidence = None;
+        self.protocol.evidence.clear();
+        self.protocol.scanning = false;
+        self.protocol.diagnostics_open = false;
         self.alert(self.t("triggerNeedPdm"), cx);
     }
 
@@ -456,7 +524,13 @@ impl Desktop {
                 self.protocol.trim();
             }
             TriggerUpdate::Text(_) => return,
-            TriggerUpdate::Detection(report) => self.protocol.report = Some(*report),
+            TriggerUpdate::Detection(report) => {
+                self.protocol.merge_context(&report.context);
+                if !report.pdos.is_empty() {
+                    self.protocol.pdos = report.pdos.clone();
+                }
+                self.protocol.report = Some(*report);
+            }
         }
         cx.notify();
     }

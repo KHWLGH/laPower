@@ -86,15 +86,35 @@ enum Gesture {
         from: Pixels,
         window: Axis,
         overview: bool,
+        active: bool,
     },
     Start {
+        from: Pixels,
         end: f64,
         offset: f64,
+        active: bool,
     },
     End {
+        from: Pixels,
         start: f64,
         offset: f64,
+        active: bool,
     },
+}
+
+impl Gesture {
+    fn is_active(self) -> bool {
+        match self {
+            Self::Resize { .. } => true,
+            Self::Pan { active, .. } | Self::Start { active, .. } | Self::End { active, .. } => {
+                active
+            }
+        }
+    }
+
+    fn is_panning(self) -> bool {
+        matches!(self, Self::Pan { active: true, .. })
+    }
 }
 
 #[derive(Default)]
@@ -115,6 +135,7 @@ pub(super) struct Chart {
     frame_requested: Rc<Cell<bool>>,
     last_drag_frame: Option<Instant>,
     pub cursor: Option<usize>,
+    pub(super) pointer: Option<Point<Pixels>>,
     pub summary: Option<(Range<usize>, Summary<4>)>,
     pub computing: bool,
     pub pending_label: Option<String>,
@@ -221,6 +242,7 @@ impl Chart {
     pub fn reset_view(&mut self) {
         self.view = None;
         self.cursor = None;
+        self.pointer = None;
         self.dragging = None;
         self.pinned = false;
         self.frozen = None;
@@ -287,13 +309,47 @@ impl Chart {
         self.view.unwrap_or_else(|| self.overview_range(data))
     }
 
+    pub(super) fn resolve_cursor(&self, data: &Recording) -> Option<(usize, Point<Pixels>)> {
+        if self.cursor.is_none() || self.dragging.is_some_and(Gesture::is_active) || data.is_empty()
+        {
+            return None;
+        }
+        let pos = self.pointer?;
+        let bounds = self.plot.get();
+        if !bounds.contains(&pos) {
+            return None;
+        }
+        let (left, right) = self.range(data);
+        let index = data.nearest(left + fraction(pos.x, bounds) * (right - left))?;
+        Some((index, pos))
+    }
+
+    pub(super) fn sync_cursor(&mut self, data: &Recording) {
+        if self.cursor.is_none() || self.dragging.is_some_and(Gesture::is_active) {
+            self.pointer = None;
+            self.cursor = None;
+            return;
+        }
+        if let Some((index, _)) = self.resolve_cursor(data) {
+            self.cursor = Some(index);
+        } else {
+            self.cursor = None;
+            self.pointer = None;
+        }
+    }
+
     pub fn follow(&mut self, data: &Recording, recording: bool) {
-        if self.pinned && self.frozen.is_none() && self.dragging.is_none() && recording {
+        if self.pinned
+            && self.frozen.is_none()
+            && !self.dragging.is_some_and(Gesture::is_active)
+            && recording
+        {
             if let Some((a, b)) = self.view {
                 let (start, end) = domain(data);
                 self.view = Some(((end - (b - a)).max(start), end));
             }
         }
+        self.sync_cursor(data);
     }
 
     pub(super) fn select(&mut self, data: &Recording, left: f64, right: f64) {
@@ -311,16 +367,93 @@ impl Chart {
         };
     }
 
+    // Match WebView `settleNavigatorWindow`: snap edges within 2 logical pixels
+    // of the recording boundaries so dragging back to the tail reliably resumes
+    // live `follow` (or `full`) mode instead of leaving the chart stuck frozen.
+    fn snap_edges(&mut self, data: &Recording, gesture: Gesture, scale: f32) {
+        let Some((mut left, mut right)) = self.view else {
+            return;
+        };
+        let (a, b) = self.overview_range(data);
+        let data_span = b - a;
+        let win_span = (right - left).max(0.);
+        if data_span <= 0. || win_span <= 0. {
+            return;
+        }
+        let (width, snap_start, snap_end) = match gesture {
+            Gesture::Start { .. } => (self.overview.get().size.width, true, false),
+            Gesture::End { .. } => (self.overview.get().size.width, false, true),
+            Gesture::Pan { overview, .. } => (
+                if overview {
+                    self.overview.get().size.width
+                } else {
+                    self.plot.get().size.width
+                },
+                true,
+                true,
+            ),
+            Gesture::Resize { .. } => return,
+        };
+        let width_px = f32::from(width);
+        if width_px <= 1. {
+            return;
+        }
+        let px_span = if matches!(
+            gesture,
+            Gesture::Pan {
+                overview: false,
+                ..
+            }
+        ) {
+            win_span
+        } else {
+            data_span
+        };
+        let sec_per_px = px_span / f64::from(width_px);
+        let px_tol = (sec_per_px * f64::from(2. * scale))
+            .min(data_span * 0.005)
+            .min(win_span * 0.1)
+            .max(1e-6);
+        let at_start = snap_start && left <= a + px_tol;
+        let at_end = snap_end && right >= b - px_tol;
+        if at_start && at_end {
+            self.select(data, a, b);
+        } else if at_end {
+            if matches!(gesture, Gesture::End { .. }) {
+                right = b;
+            } else {
+                left = (b - win_span).max(a);
+                right = b;
+            }
+            self.select(data, left, right);
+        } else if at_start {
+            if matches!(gesture, Gesture::Start { .. }) {
+                left = a;
+            } else {
+                left = a;
+                right = (a + win_span).min(b);
+            }
+            self.select(data, left, right);
+        }
+    }
+
     fn hover(&mut self, position: Point<Pixels>, data: &Recording) -> bool {
         let bounds = self.plot.get();
-        let next = if bounds.contains(&position) && self.dragging.is_none() {
-            let (left, right) = self.range(data);
-            data.nearest(left + fraction(position.x, bounds) * (right - left))
-        } else {
-            None
-        };
-        let changed = self.cursor != next;
-        self.cursor = next;
+        let (next_cursor, next_pointer) =
+            if bounds.contains(&position) && !self.dragging.is_some_and(Gesture::is_active) {
+                let (left, right) = self.range(data);
+                let index = data.nearest(left + fraction(position.x, bounds) * (right - left));
+                let quantized = point(
+                    px(f32::from(position.x).round()),
+                    px(f32::from(position.y).round()),
+                );
+                (index, index.map(|_| quantized))
+            } else {
+                (None, None)
+            };
+        let changed = self.cursor != next_cursor || self.pointer != next_pointer;
+        self.cursor = next_cursor;
+        self.pointer = next_pointer;
         changed
     }
 }
@@ -411,24 +544,88 @@ impl Desktop {
             return;
         }
         let x = event.position.x;
-        let (a, b) = chart.overview_range(&self.data);
-        let mouse_time = a + (b - a) * fraction(x, chart.overview.get());
+        let pan_threshold = self.skin.p(3.);
+        let mut active_drag = false;
         match chart.dragging {
             Some(Gesture::Resize { from, width }) => {
                 let width = width + f32::from(x - from) / self.skin.scale;
                 self.prefs.values["realtimePanelWidth"] = width.round().clamp(200., 360.).into();
+                active_drag = true;
             }
-            Some(Gesture::Start { end, offset }) => {
-                chart.select(&self.data, (mouse_time + offset).min(end - 0.001), end)
+            Some(Gesture::Start {
+                from,
+                end,
+                offset,
+                active,
+            }) => {
+                if !active {
+                    if (x - from).abs() <= px(0.) {
+                        return;
+                    }
+                    chart.cursor = None;
+                    chart.pointer = None;
+                    chart.begin_navigation(&self.data);
+                    chart.dragging = Some(Gesture::Start {
+                        from,
+                        end,
+                        offset,
+                        active: true,
+                    });
+                }
+                let (a, b) = chart.overview_range(&self.data);
+                let mouse_time = a + (b - a) * fraction(x, chart.overview.get());
+                chart.select(&self.data, (mouse_time + offset).min(end - 0.001), end);
+                active_drag = true;
             }
-            Some(Gesture::End { start, offset }) => {
-                chart.select(&self.data, start, (mouse_time + offset).max(start + 0.001))
+            Some(Gesture::End {
+                from,
+                start,
+                offset,
+                active,
+            }) => {
+                if !active {
+                    if (x - from).abs() <= px(0.) {
+                        return;
+                    }
+                    chart.cursor = None;
+                    chart.pointer = None;
+                    chart.begin_navigation(&self.data);
+                    chart.dragging = Some(Gesture::End {
+                        from,
+                        start,
+                        offset,
+                        active: true,
+                    });
+                }
+                let (a, b) = chart.overview_range(&self.data);
+                let mouse_time = a + (b - a) * fraction(x, chart.overview.get());
+                chart.select(&self.data, start, (mouse_time + offset).max(start + 0.001));
+                active_drag = true;
             }
             Some(Gesture::Pan {
                 from,
-                window: (left, right),
+                mut window,
                 overview,
+                active,
             }) => {
+                if !active {
+                    let threshold = if overview { px(1.) } else { pan_threshold };
+                    if (x - from).abs() < threshold {
+                        return;
+                    }
+                    window = chart.range(&self.data);
+                    chart.cursor = None;
+                    chart.pointer = None;
+                    chart.begin_navigation(&self.data);
+                    chart.dragging = Some(Gesture::Pan {
+                        from,
+                        window,
+                        overview,
+                        active: true,
+                    });
+                }
+                let (a, b) = chart.overview_range(&self.data);
+                let (left, right) = window;
                 let (length, width) = if overview {
                     (b - a, chart.overview.get().size.width)
                 } else {
@@ -436,6 +633,7 @@ impl Desktop {
                 };
                 let shift = length * f64::from(f32::from(x - from) / f32::from(width).max(1.));
                 chart.select(&self.data, left + shift, right + shift);
+                active_drag = true;
             }
             None => {
                 if !chart.hover(event.position, &self.data) {
@@ -443,7 +641,7 @@ impl Desktop {
                 }
             }
         }
-        if chart.dragging.is_some() {
+        if active_drag {
             self.prepare_gesture_frame(window, cx);
         } else {
             cx.notify();
@@ -455,7 +653,7 @@ impl Desktop {
     // a previous frame's presentation callback. notify also covers the last move.
     fn prepare_gesture_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
         cx.notify();
-        if self.chart.dragging.is_some() {
+        if self.chart.dragging.is_some_and(Gesture::is_active) {
             if self
                 .chart
                 .last_drag_frame
@@ -478,8 +676,13 @@ impl Desktop {
     fn finish_gesture(&mut self, cx: &mut Context<Self>) {
         if let Some(gesture) = self.chart.dragging.take() {
             self.chart.last_drag_frame = None;
+            if !gesture.is_active() {
+                return;
+            }
             if matches!(gesture, Gesture::Resize { .. }) {
                 self.save(cx);
+            } else {
+                self.chart.snap_edges(&self.data, gesture, self.skin.scale);
             }
             if self.chart.last_wheel.is_none() {
                 self.chart.settle_navigation(&self.data, self.recording);
@@ -518,46 +721,52 @@ impl Desktop {
         }
         let (left, right) = self.chart.range(&self.data);
         let from = event.position.x;
-        let mut gesture = Gesture::Pan {
-            from,
-            window: (left, right),
-            overview,
-        };
-        if overview {
-            let bounds = self.chart.overview.get();
-            let (a, b) = self.chart.overview_range(&self.data);
-            let time = a + fraction(from, bounds) * (b - a);
-            let radius = (b - a)
-                * f64::from(f32::from(self.skin.p(10.)) / f32::from(bounds.size.width).max(1.));
-            if time <= left + radius && time < (left + right) / 2. {
-                let offset = if time < left - radius {
-                    0.
-                } else {
-                    left - time
-                };
-                gesture = Gesture::Start { end: right, offset };
-                if time < left - radius {
-                    self.chart.select(&self.data, time, right);
-                }
-            } else if time >= right - radius {
-                let offset = if time > right + radius {
-                    0.
-                } else {
-                    right - time
-                };
-                gesture = Gesture::End {
-                    start: left,
-                    offset,
-                };
-                if time > right + radius {
-                    self.chart.select(&self.data, left, time);
-                }
+        if !overview {
+            // Never freeze live recording or clear crosshair on an unzoomed click
+            // or before the pointer crosses the 3px drag threshold (WebView parity).
+            if self.chart.view.is_none() {
+                return;
             }
+            self.chart.dragging = Some(Gesture::Pan {
+                from,
+                window: (left, right),
+                overview: false,
+                active: false,
+            });
+            return;
         }
-        self.chart.cursor = None;
+        let bounds = self.chart.overview.get();
+        let (a, b) = self.chart.overview_range(&self.data);
+        let time = a + fraction(from, bounds) * (b - a);
+        let radius =
+            (b - a) * f64::from(f32::from(self.skin.p(10.)) / f32::from(bounds.size.width).max(1.));
+        let gesture =
+            if time >= left - radius && time <= left + radius && time < (left + right) / 2. {
+                Gesture::Start {
+                    from,
+                    end: right,
+                    offset: left - time,
+                    active: false,
+                }
+            } else if time >= right - radius && time <= right + radius {
+                Gesture::End {
+                    from,
+                    start: left,
+                    offset: right - time,
+                    active: false,
+                }
+            } else if self.chart.view.is_some() && time > left + radius && time < right - radius {
+                Gesture::Pan {
+                    from,
+                    window: (left, right),
+                    overview: true,
+                    active: false,
+                }
+            } else {
+                // Ignore clicks on unselected outer track or unzoomed overview middle.
+                return;
+            };
         self.chart.dragging = Some(gesture);
-        self.chart.begin_navigation(&self.data);
-        cx.notify();
     }
 
     fn wheel(
@@ -567,13 +776,14 @@ impl Desktop {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.data.len() < 2 || self.chart.dragging.is_some() {
+        if self.data.len() < 2 || self.chart.dragging.is_some_and(Gesture::is_active) {
             return;
         }
         let delta = f32::from(event.delta.pixel_delta(self.skin.p(15.)).y);
         if delta == 0. {
             return;
         }
+        self.chart.dragging = None;
         let chart = &mut self.chart;
         let (a, b) = chart.overview_range(&self.data);
         let (left, right) = chart.range(&self.data);
@@ -603,6 +813,16 @@ impl Desktop {
         let start = left + (right - left - span) * center;
         chart.select(&self.data, start, start + span);
         chart.hover(event.position, &self.data);
+        if chart.view.is_none() {
+            // Immediately resume live full-view tracking when zoomed all the way out.
+            chart.last_wheel = None;
+            chart.settle_navigation(&self.data, self.recording);
+            chart.last_stats = None;
+            self.update_range_stats(cx);
+            cx.stop_propagation();
+            self.prepare_gesture_frame(window, cx);
+            return;
+        }
         chart.begin_navigation(&self.data);
         let start_timer = chart.last_wheel.replace(Instant::now()).is_none();
         cx.stop_propagation();
@@ -624,7 +844,7 @@ impl Desktop {
                         return false;
                     }
                     this.chart.last_wheel = None;
-                    if this.chart.dragging.is_none() {
+                    if !this.chart.dragging.is_some_and(Gesture::is_active) {
                         this.chart.settle_navigation(&this.data, this.recording);
                         this.chart.last_stats = None;
                         this.update_range_stats(cx);
@@ -658,6 +878,7 @@ impl Desktop {
         if !overview && !matches!(self.chart.dragging, Some(Gesture::Resize { .. })) {
             frame.prepare(self, &data, scale);
         }
+        let panning = self.chart.dragging.is_some_and(Gesture::is_panning);
         let empty = !overview && data.is_empty();
         div()
             .id(if overview { "overview" } else { "plot" })
@@ -669,12 +890,21 @@ impl Desktop {
                 b.h(s.p(if self.size.height < 390. { 24. } else { 43. }))
                     .flex_none()
                     .when(self.data.len() > 1, |b| {
-                        b.cursor(CursorStyle::ResizeLeftRight)
+                        b.cursor(if panning {
+                            CursorStyle::ClosedHand
+                        } else {
+                            CursorStyle::ResizeLeftRight
+                        })
                     })
             })
             .when(!overview, |b| {
-                b.flex_1()
-                    .when(!empty, |b| b.cursor(CursorStyle::Crosshair))
+                b.flex_1().when(!empty, |b| {
+                    b.cursor(if panning {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::Crosshair
+                    })
+                })
             })
             .on_scroll(cx.listener(move |this, e, window, cx| this.wheel(e, overview, window, cx)))
             .on_mouse_down(
@@ -749,5 +979,133 @@ impl Desktop {
                         ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Chart, Gesture};
+    use crate::recording::{Point, Recording};
+    use gpui::{point, px, size, Bounds};
+
+    fn sample_recording(count: usize) -> Recording {
+        let mut data = Recording::default();
+        for i in 0..count {
+            let x = i as f64;
+            data.push(Point {
+                x,
+                wall_ms: x * 1000.,
+                values: [5., 1., 5., 25., 0., 0., 0., 0.],
+                interval_ms: 1000.,
+                segment: 1.,
+                magnitude: f64::NAN,
+            });
+        }
+        data
+    }
+
+    #[test]
+    fn pending_pan_never_freezes_follow_and_two_px_edge_snap_resumes_live_modes() {
+        let mut data = sample_recording(1000);
+        let mut chart = Chart::default();
+        chart
+            .overview
+            .set(Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(43.))));
+        chart.plot.set(Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(1000.), px(400.)),
+        ));
+
+        // Zoomed follow window: pending (inactive) click must not block live follow.
+        chart.select(&data, 800., 999.);
+        assert!(chart.pinned);
+        chart.dragging = Some(Gesture::Pan {
+            from: px(500.),
+            window: (800., 999.),
+            overview: false,
+            active: false,
+        });
+        data.push(Point {
+            x: 1000.,
+            wall_ms: 1_000_000.,
+            values: [5., 1., 5., 25., 0., 0., 0., 0.],
+            interval_ms: 1000.,
+            segment: 1.,
+            magnitude: f64::NAN,
+        });
+        chart.follow(&data, true);
+        assert_eq!(chart.view, Some((801., 1000.)));
+
+        // Releasing right overview handle within 2px (~1.5 s on 1000px / 1000s) snaps back to follow.
+        chart.select(&data, 500., 998.5);
+        assert!(!chart.pinned);
+        chart.snap_edges(
+            &data,
+            Gesture::End {
+                from: px(500.),
+                start: 500.,
+                offset: 0.,
+                active: true,
+            },
+            1.,
+        );
+        assert!(chart.pinned);
+        assert_eq!(chart.view, Some((500., 1000.)));
+
+        // Releasing left overview handle within 2px of 0 while right is at tail snaps to full (`None`).
+        chart.select(&data, 1.5, 1000.);
+        assert!(chart.view.is_some());
+        chart.snap_edges(
+            &data,
+            Gesture::Start {
+                from: px(50.),
+                end: 1000.,
+                offset: 0.,
+                active: true,
+            },
+            1.,
+        );
+        assert_eq!(chart.view, None);
+    }
+
+    #[test]
+    fn stationary_pointer_reresolves_cursor_as_live_data_advances() {
+        let mut data = sample_recording(101);
+        let mut chart = Chart::default();
+        chart.plot.set(Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(1000.), px(400.)),
+        ));
+
+        // Park mouse at horizontal midpoint (500px -> 50% of 0..=100).
+        assert!(chart.hover(point(px(500.), px(180.)), &data));
+        assert_eq!(chart.pointer, Some(point(px(500.), px(180.))));
+        assert_eq!(chart.cursor, Some(50));
+
+        // Append 100 more live samples (0..=200) without moving the mouse.
+        for i in 101..=200 {
+            let x = i as f64;
+            data.push(Point {
+                x,
+                wall_ms: x * 1000.,
+                values: [5., 1., 5., 25., 0., 0., 0., 0.],
+                interval_ms: 1000.,
+                segment: 1.,
+                magnitude: f64::NAN,
+            });
+        }
+        chart.follow(&data, true);
+        // Pointer stays locked at (500, 180) and cursor tracks the live sample under 50% (~100),
+        // instead of drifting left with the stale index 50.
+        assert_eq!(chart.pointer, Some(point(px(500.), px(180.))));
+        assert_eq!(chart.cursor, Some(100));
+        assert_eq!(
+            chart.resolve_cursor(&data),
+            Some((100, point(px(500.), px(180.))))
+        );
+
+        // External clear (`dialog.rs`/`menu.rs` sets `cursor = None`) hides crosshair cleanly.
+        chart.cursor = None;
+        assert_eq!(chart.resolve_cursor(&data), None);
     }
 }

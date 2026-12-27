@@ -14,7 +14,6 @@ pub(super) struct Form {
     pub anchor: Option<Bounds<Pixels>>,
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
     pub scroll: ScrollHandle,
-    draft: Value,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -44,6 +43,36 @@ pub(super) enum Panel {
     Reset,
 }
 
+const OPACITY: [&str; 4] = [
+    "opacityVoltage",
+    "opacityCurrent",
+    "opacityPower",
+    "opacityTemp",
+];
+
+fn format_step_value(value: f64, signed: bool) -> String {
+    let clean = if value.abs() < 1e-6 { 0. } else { value };
+    let text = if (clean - clean.round()).abs() < 1e-6 {
+        format!("{:.0}", clean.round())
+    } else {
+        format!("{clean:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    };
+    if signed && clean > 0. {
+        format!("+{text}")
+    } else {
+        text
+    }
+}
+
+fn step_clamped(previous: f64, delta: f64, min: f64, max: f64) -> f64 {
+    let raw = previous + delta;
+    let next = if previous * raw < 0. { 0. } else { raw };
+    ((next.clamp(min, max)) * 100.).round() / 100.
+}
+
 impl Desktop {
     pub(super) fn open_at(&mut self, panel: Panel, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.open(panel, cx);
@@ -65,12 +94,6 @@ impl Desktop {
         self.form.id = self.form.id.wrapping_add(1);
         self.form.scroll.set_offset(Point::default());
         self.form.focus = true;
-        self.form.draft = match panel {
-            Panel::AutoPause => self.prefs.values["autoPause"].clone(),
-            Panel::Temperature => self.prefs.values["tempSource"].clone(),
-            Panel::Display => self.prefs.values.clone(),
-            _ => Value::Null,
-        };
         cx.notify();
     }
 
@@ -80,7 +103,6 @@ impl Desktop {
         self.form.anchor = None;
         self.panel = None;
         self.form.focus = true;
-        self.form.draft = Value::Null;
         self.chart.pending_label = None;
         self.clear_dialog_fields();
         cx.notify();
@@ -109,19 +131,47 @@ impl Desktop {
         label: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        if self.panel == Some(Panel::Display) {
-            let value = self.form.draft[key] == true;
-            return self
-                .skin
-                .toggle(key, self.t(label), value)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.form.draft[key] = (!value).into();
-                    cx.notify();
-                }));
-        }
         self.skin
             .toggle(key, self.t(label), self.prefs.flag(key))
-            .on_click(cx.listener(move |this, _, _, cx| this.set(key, !this.prefs.flag(key), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set(key, !this.prefs.flag(key), cx);
+                if key == "statsRange" {
+                    this.update_range_stats(cx);
+                }
+            }))
+    }
+
+    pub(super) fn sync_auto_pause_field(&mut self, key: &str, text: &str, cx: &mut Context<Self>) {
+        if let Ok(n) = text.trim().parse::<f64>() {
+            if (0. ..=1e9).contains(&n) {
+                self.prefs.values["autoPause"][key] = n.into();
+                self.save(cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sync_temp_field(&mut self, key: &str, text: &str, cx: &mut Context<Self>) {
+        if self.connection.temp_on || self.connection.temp_busy {
+            return;
+        }
+        let trimmed = text.trim();
+        match key {
+            "tempIp" if !trimmed.is_empty() => {
+                self.prefs.values["tempIp"] = trimmed.into();
+                self.save(cx);
+            }
+            "tempPort" => {
+                if let Some(port) = trimmed.parse::<u16>().ok().filter(|&p| p > 0) {
+                    self.prefs.values["tempPort"] = port.into();
+                    self.save(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            _ => cx.notify(),
+        }
     }
 
     pub(super) fn dialog(
@@ -132,13 +182,14 @@ impl Desktop {
     ) -> Div {
         use Panel::*;
         let s = self.skin;
+        let anchored_popup = self.form.anchor.is_some();
         let (title, width): (&str, f32) = match panel {
-            Info => ("deviceInfo", 375.),
-            Csv => ("exportOptions", 305.),
-            Display => ("displayChannels", 700.),
-            PdOptions => ("pdAnalysis", 300.),
-            AutoPause => ("autoPauseSettings", 326.),
-            Temperature => ("temperatureSettings", 362.),
+            Info => ("deviceInfo", 332.),
+            Csv => ("exportOptions", 280.),
+            Display => ("displayChannels", 448.),
+            PdOptions => ("pdAnalysis", 236.),
+            AutoPause => ("autoPauseSettings", 286.),
+            Temperature => ("temperatureSettings", 308.),
             Marker(_, add) => (
                 if add {
                     "addMarkerTitle"
@@ -147,7 +198,7 @@ impl Desktop {
                 },
                 420.,
             ),
-            Markers => ("markerList", 410.),
+            Markers => ("markerList", 316.),
             Clear(_) => ("confirmReset", 440.),
             Import(pd) => (if pd { "pdImportTitle" } else { "importCsv" }, 480.),
             Recovery => ("recover", 550.),
@@ -157,7 +208,7 @@ impl Desktop {
             ProtocolReport => ("protocolReportTitle", 540.),
             Scan(full) => (if full { "fullScan" } else { "scan" }, 480.),
             Shortcut(_) => ("shortcuts", 420.),
-            Font(_) => ("fontSearch", 352.),
+            Font(_) => ("fontSearch", 344.),
             Number(key) => (
                 match key {
                     "uiScalePercent" => "uiScale",
@@ -165,23 +216,30 @@ impl Desktop {
                     "chartHeadroomPercent" => "headroom",
                     _ => key,
                 },
-                360.,
+                226.,
             ),
             Licenses => ("openSourceLicenses", 720.),
             License(_) => ("license", 740.),
             Reset => ("confirmReset", 410.),
         };
-        let mut body = col().gap(s.p(12.)).w_full();
+        let mut body = col()
+            .gap(s.p(if anchored_popup { 8. } else { 12. }))
+            .w_full();
         let mut accept = None;
         match panel {
             Info => {
+                body = body.child(
+                    s.section_label(self.t("deviceInfo"))
+                        .text_size(s.p(11.))
+                        .text_color(s.faint),
+                );
                 if let Some(device) = self.connection.device() {
                     let model = device
                         .model_description
                         .as_ref()
                         .map(|d| self.prefs.error(d))
                         .unwrap_or_else(|| device.model_name.clone());
-                    body = body.child(s.heading(model));
+                    body = body.child(s.heading(model).text_size(s.p(13.5)));
                     let identity = [
                         ("VID".to_owned(), format!("{:04X}", device.vid)),
                         ("PID".to_owned(), format!("{:04X}", device.pid)),
@@ -195,69 +253,132 @@ impl Desktop {
                         ),
                         (self.t("sampleRate"), format!("≤ {} Hz", device.max_rate_hz)),
                     ];
+                    let mut table = col().w_full().border_t_1().border_color(s.grid);
                     for (name, value) in identity {
-                        body = body.child(
-                            row().justify_between().child(s.label(name)).child(
-                                div()
-                                    .font_family(self.mono())
-                                    .font_features(tabular_features())
-                                    .child(value),
-                            ),
+                        table = table.child(
+                            row()
+                                .justify_between()
+                                .gap(s.p(8.))
+                                .py(s.p(4.))
+                                .border_b_1()
+                                .border_color(s.grid)
+                                .child(s.label(name).text_size(s.p(11.5)))
+                                .child(
+                                    self.num(value)
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(s.p(12.))
+                                        .text_color(s.ink),
+                                ),
                         );
                     }
-                    body = body.child(s.label(self.t(if device.family == DeviceFamily::Km003c {
-                        "devicePowerNote"
-                    } else {
-                        "deviceHidNote"
-                    })));
+                    body = body.child(table).child(
+                        s.label(self.t(if device.family == DeviceFamily::Km003c {
+                            "devicePowerNote"
+                        } else {
+                            "deviceHidNote"
+                        }))
+                        .text_size(s.p(11.5)),
+                    );
                 } else {
-                    body = body.child(self.t("noDeviceSelected"));
+                    body = body.child(s.label(self.t("noDeviceSelected")).text_size(s.p(12.)));
                 }
             }
-            PdOptions => body = self.pd_options(true, cx),
+            PdOptions => body = self.pd_options(true, cx).gap(s.p(4.)),
             Csv => {
+                let has_temp = self.data.summary.readings().signals[3].count > 0;
+                let has_device = !self.data.source.devices.is_empty();
+                let marker_count = self
+                    .data
+                    .markers
+                    .keys()
+                    .filter(|&&idx| idx < self.data.len())
+                    .count();
+                body = body.gap(s.p(4.)).child(
+                    s.section_label(self.t("exportOptions"))
+                        .text_size(s.p(11.))
+                        .text_color(s.faint)
+                        .px(s.p(3.)),
+                );
                 for (key, label) in [
                     ("withTemp", "exportIncludeTemperature"),
                     ("withDeviceInfo", "exportIncludeDevice"),
                     ("withMarkers", "exportIncludeMarkers"),
                 ] {
                     let on = self.prefs.values["csvExportOptions"][key] == true;
+                    let indicator = match key {
+                        "withTemp" => s
+                            .dot(if has_temp {
+                                s.ok
+                            } else {
+                                s.faint.opacity(0.45)
+                            })
+                            .into_any_element(),
+                        "withDeviceInfo" => s
+                            .dot(if has_device {
+                                s.ok
+                            } else {
+                                s.faint.opacity(0.45)
+                            })
+                            .into_any_element(),
+                        _ => self
+                            .num(marker_count.to_string())
+                            .text_size(s.p(11.))
+                            .text_color(if marker_count > 0 { s.muted } else { s.faint })
+                            .into_any_element(),
+                    };
                     body = body.child(
-                        s.toggle(key, self.t(label), on)
+                        row()
                             .reveal_on_tab(&self.form.scroll)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.prefs.values["csvExportOptions"][key] = (!on).into();
-                                this.save(cx);
-                            })),
+                            .justify_between()
+                            .gap(s.p(8.))
+                            .pr(s.p(4.))
+                            .child(s.toggle(key, self.t(label), on).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.prefs.values["csvExportOptions"][key] = (!on).into();
+                                    this.save(cx);
+                                },
+                            )))
+                            .child(indicator),
                     );
-                }
-                if !self.prefs.flag("pdFollowRecording") {
-                    body = body.child(s.label(self.t("exportBothUnlinked")));
                 }
                 let ready = !self.files.busy
                     && !self.files.importing
                     && !self.data.is_empty()
                     && self.pd.count() > 0;
-                body = body.child(
+                body = body.child(s.hairline_h().my(s.p(3.))).child(
                     s.button(
                         "both",
                         "arrow-export",
                         self.t("exportBoth"),
-                        enabled(ready, Kind::Plain),
+                        enabled(ready, Kind::Flat),
                     )
+                    .w_full()
+                    .justify_start()
+                    .px(s.p(6.))
                     .reveal_on_tab(&self.form.scroll)
                     .when(ready, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.export_data(false, true, cx)))
-                    })
-                    .when(!ready, |b| b.tooltip(tip(self.t("exportBothMissing")))),
+                    }),
                 );
+                if !ready {
+                    body = body.child(
+                        s.label(self.t("exportBothMissing"))
+                            .px(s.p(4.))
+                            .text_size(s.p(11.)),
+                    );
+                }
+                if !self.prefs.flag("pdFollowRecording") {
+                    body = body.child(
+                        s.label(self.t("exportBothUnlinked"))
+                            .px(s.p(4.))
+                            .text_size(s.p(11.)),
+                    );
+                }
             }
-            Display => {
-                body = self.display_options(cx);
-                accept = Some("apply");
-            }
+            Display => body = self.display_options(cx),
             AutoPause => {
-                let ap = self.form.draft.clone();
+                let ap = self.prefs.values["autoPause"].clone();
                 const CONDITIONS: [(&str, &str, &str); 4] = [
                     ("none", "none", ""),
                     ("voltage", "voltageBelow", "V"),
@@ -273,10 +394,11 @@ impl Desktop {
                     row()
                         .reveal_on_tab(&self.form.scroll)
                         .justify_between()
-                        .child(self.t("condition"))
+                        .gap(s.p(8.))
+                        .child(s.label(self.t("condition")).text_color(s.ink))
                         .child(
                             self.select_button("basis", self.t(label), true)
-                                .w(s.p(165.))
+                                .w(s.p(150.))
                                 .on_popup(cx, move |this, anchor, cx| {
                                     let items = CONDITIONS.map(|(_, name, _)| this.t(name));
                                     this.show_menu(
@@ -285,8 +407,14 @@ impl Desktop {
                                         items,
                                         Some(selected),
                                         cx,
-                                        |this, i, _| {
-                                            this.form.draft["basis"] = CONDITIONS[i].0.into();
+                                        |this, i, cx| {
+                                            this.prefs.values["autoPause"]["basis"] =
+                                                CONDITIONS[i].0.into();
+                                            if CONDITIONS[i].0 == "none" {
+                                                this.prefs.values["autoPause"]["enabled"] =
+                                                    false.into();
+                                            }
+                                            this.save(cx);
                                         },
                                     );
                                 }),
@@ -296,58 +424,64 @@ impl Desktop {
                     ("condition", "threshold", unit),
                     ("duration", "holdDuration", "s"),
                 ] {
+                    let invalid = self.fields.contains_key(key)
+                        && !self
+                            .value(key, cx)
+                            .parse::<f64>()
+                            .is_ok_and(|n| (0. ..=1e9).contains(&n));
                     body = body.child(
                         row()
                             .reveal_on_tab(&self.form.scroll)
                             .justify_between()
-                            .child(self.t(label))
+                            .gap(s.p(8.))
+                            .child(s.label(self.t(label)).text_color(s.ink))
                             .child(
                                 row()
-                                    .gap(s.p(7.))
-                                    .child(self.field(
+                                    .gap(s.p(6.))
+                                    .child(self.field_with_state(
                                         key,
                                         ap[key].as_f64().unwrap_or_default().to_string(),
                                         "",
-                                        138.,
+                                        122.,
+                                        invalid,
                                         cx,
                                     ))
-                                    .child(s.label(suffix).w(s.p(20.))),
+                                    .child(
+                                        s.label(suffix)
+                                            .font_family(self.mono())
+                                            .w(s.p(22.))
+                                            .text_size(s.p(11.5)),
+                                    ),
                             ),
                     );
                 }
-                accept = Some("apply");
             }
             Temperature => {
-                let device = self.form.draft == "device";
+                let device = self.prefs.text("tempSource") == "device";
                 let editable = !self.connection.temp_on && !self.connection.temp_busy;
-                let source = self
-                    .select_button(
-                        "tempSource",
-                        self.t(if device { "deviceTemp" } else { "externalTemp" }),
-                        editable,
-                    )
-                    .w(s.p(200.))
-                    .when(editable, |b| {
-                        b.on_popup(cx, move |this, anchor, cx| {
-                            let items = [this.t("deviceTemp"), this.t("externalTemp")];
-                            this.show_menu(
-                                "tempSource",
-                                anchor,
-                                items,
-                                Some(usize::from(!device)),
-                                cx,
-                                |this, i, _| {
-                                    this.form.draft =
-                                        if i == 0 { "device" } else { "external" }.into();
-                                },
-                            );
-                        })
-                    });
+                let source = s.segments().when(!editable, |b| b.opacity(0.6)).children(
+                    [("device", "deviceTemp"), ("external", "externalTemp")].map(
+                        |(value, label)| {
+                            let selected = (value == "device") == device;
+                            let seg = s.seg(value, self.t(label), selected).min_w(s.p(70.));
+                            if editable {
+                                seg.on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.prefs.text("tempSource") != value {
+                                        this.set("tempSource", value, cx);
+                                    }
+                                }))
+                            } else {
+                                seg.cursor_default()
+                            }
+                        },
+                    ),
+                );
                 body = body.child(
                     row()
                         .reveal_on_tab(&self.form.scroll)
                         .justify_between()
-                        .child(self.t("source"))
+                        .gap(s.p(8.))
+                        .child(s.label(self.t("source")).text_color(s.ink))
                         .child(source),
                 );
                 if !device {
@@ -359,25 +493,34 @@ impl Desktop {
                             self.prefs.number("tempPort").to_string(),
                         ),
                     ] {
+                        let invalid = self.fields.contains_key(key) && {
+                            let text = self.value(key, cx);
+                            if key == "tempIp" {
+                                text.is_empty()
+                            } else {
+                                !text.parse::<u16>().is_ok_and(|p| p > 0)
+                            }
+                        };
                         let line = row()
                             .reveal_on_tab(&self.form.scroll)
                             .justify_between()
-                            .child(label);
+                            .gap(s.p(8.))
+                            .child(s.label(label).text_color(s.ink));
                         body = body.child(if editable {
-                            line.child(self.field(key, initial, "", 200., cx))
+                            line.child(self.field_with_state(key, initial, "", 178., invalid, cx))
                         } else {
-                            line.child(initial)
+                            line.child(self.num(initial).text_size(s.p(12.)).text_color(s.muted))
                         });
                     }
                 }
-                body = body.child(s.label(self.t(if device {
-                    "temperatureDeviceHint"
-                } else {
-                    "temperatureExternalHint"
-                })));
-                if editable {
-                    accept = Some("apply");
-                }
+                body = body.child(
+                    s.label(self.t(if device {
+                        "temperatureDeviceHint"
+                    } else {
+                        "temperatureExternalHint"
+                    }))
+                    .text_size(s.p(11.5)),
+                );
             }
             Marker(index, add) => {
                 let text = if add {
@@ -395,7 +538,7 @@ impl Desktop {
                 accept = Some(if add { "markerAdd" } else { "confirm" });
             }
             Markers => {
-                body = body.child(s.label(self.t("markerListHint")));
+                let mut list = col().gap(s.p(2.)).w_full();
                 for (&index, label) in self.data.markers.iter() {
                     let time = if index < self.data.len() {
                         shell::time_label(
@@ -406,34 +549,49 @@ impl Desktop {
                     } else {
                         self.t("markerPending")
                     };
-                    body = body.child(
+                    list = list.child(
                         row()
                             .reveal_on_tab(&self.form.scroll)
-                            .gap(s.p(8.))
+                            .gap(s.p(6.))
                             .child(
                                 s.label(time)
+                                    .flex_none()
                                     .font_family(self.mono())
-                                    .font_features(tabular_features()),
+                                    .font_features(tabular_features())
+                                    .text_size(s.p(11.5)),
                             )
                             .child(
                                 s.button(("rename", index), "", label.clone(), Kind::Flat)
+                                    .h(s.p(26.))
+                                    .px(s.p(6.))
                                     .min_w_0()
                                     .flex_1()
                                     .justify_start()
                                     .truncate()
+                                    .tooltip(tip(self.t("renameMarker")))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.open(Marker(index, false), cx)
                                     })),
                             )
                             .child(
-                                s.button(("delete", index), "delete", "", Kind::Flat)
+                                s.button(("delete", index), "dismiss", "", Kind::Flat)
+                                    .w(s.p(24.))
+                                    .h(s.p(24.))
+                                    .px_0()
                                     .tooltip(tip(self.t("deleteMarker")))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.save_marker(index, "", false, cx)
+                                        this.save_marker(index, "", false, cx);
+                                        if this.data.markers.is_empty() {
+                                            this.dismiss(cx);
+                                        }
                                     })),
                             ),
                     );
                 }
+                body = body
+                    .child(list)
+                    .child(s.hairline_h())
+                    .child(s.label(self.t("markerListHint")).text_size(s.p(11.)));
             }
             Clear(pd) => {
                 let linked = self.prefs.flag("pdFollowRecording");
@@ -498,10 +656,53 @@ impl Desktop {
             Font(key) => body = self.font_list(key, cx),
             Number(key) => {
                 let (min, max, _) = settings::numeric_bounds(key);
+                let unit = match key {
+                    "backgroundBlur" => "px",
+                    "recordLimitMb" => "MB",
+                    _ => "%",
+                };
+                let invalid = self.fields.contains_key("number")
+                    && !self
+                        .value("number", cx)
+                        .parse::<f64>()
+                        .is_ok_and(|n| (min..=max).contains(&n));
                 body = body
-                    .child(s.label(format!("{min} – {max}")))
-                    .child(self.field("number", self.prefs.number(key).to_string(), "", 310., cx));
-                accept = Some("apply");
+                    .gap(s.p(6.))
+                    .child(
+                        row()
+                            .gap(s.p(6.))
+                            .child(self.field_with_state(
+                                "number",
+                                self.prefs.number(key).to_string(),
+                                "",
+                                120.,
+                                invalid,
+                                cx,
+                            ))
+                            .child(
+                                s.label(unit)
+                                    .font_family(self.mono())
+                                    .text_size(s.p(11.5))
+                                    .flex_none(),
+                            )
+                            .child(spacer())
+                            .child(
+                                s.button("accept", "", "✓", Kind::Primary)
+                                    .w(s.p(28.))
+                                    .h(s.p(28.))
+                                    .px_0()
+                                    .tooltip(tip(self.t("apply")))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.accept(panel, cx)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        s.label(format!("{min} – {max} {unit}"))
+                            .font_family(self.mono())
+                            .font_features(tabular_features())
+                            .text_size(s.p(11.)),
+                    );
             }
             Licenses => body = self.licenses(None, cx),
             License(id) => body = self.licenses(Some(id), cx),
@@ -525,13 +726,11 @@ impl Desktop {
             };
             self.focus_field(key, window, cx);
         }
-        let popup = self.form.anchor.is_some();
-        let font = matches!(panel, Font(_));
-        let max_height = self
-            .form
-            .anchor
-            .map(|anchor| self.popup_height(anchor))
-            .unwrap_or_else(|| s.p(self.size.height - 32.));
+        if let Some(anchor) = self.form.anchor {
+            let compact_pad = matches!(panel, Font(_) | PdOptions | Csv);
+            return menu::popover_frame(self.form.id, width, compact_pad, anchor, body, self, cx);
+        }
+        let max_height = s.p(self.size.height - 32.);
         let mut frame = col()
             .id(("panel", self.form.id))
             .tab_group()
@@ -541,59 +740,32 @@ impl Desktop {
             .bg(s.raised)
             .border_1()
             .border_color(s.line_strong)
-            .rounded(s.p(if popup { 8. } else { 10. }))
+            .rounded(s.p(10.))
             .shadow_lg()
             .occlude()
-            .when(popup, |frame| {
-                frame.child(measure_bounds(self.form.bounds.clone()))
-            })
-            .when(!font, |frame| {
-                frame.child(
-                    row()
-                        .h(s.p(if self.size.height < 440. {
-                            34.
-                        } else if popup {
-                            38.
-                        } else {
-                            44.
-                        }))
-                        .flex_none()
-                        .justify_between()
-                        .pl(s.p(14.))
-                        .pr(s.p(8.))
-                        .border_b_1()
-                        .border_color(s.line)
-                        .child(s.heading(self.t(title)).text_size(s.p(if popup {
-                            13.
-                        } else {
-                            14.5
-                        })))
-                        .child(
-                            s.button("dismiss", "dismiss", "", Kind::Flat)
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
-                        ),
-                )
-            })
+            .child(
+                row()
+                    .h(s.p(if self.size.height < 440. { 34. } else { 44. }))
+                    .flex_none()
+                    .justify_between()
+                    .pl(s.p(14.))
+                    .pr(s.p(8.))
+                    .border_b_1()
+                    .border_color(s.line)
+                    .child(s.heading(self.t(title)).text_size(s.p(14.5)))
+                    .child(
+                        s.button("dismiss", "dismiss", "", Kind::Flat)
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+                    ),
+            )
             .child(
                 div()
                     .id(("dialog-content", self.form.id))
                     .overflow_y_scroll()
                     .track_scroll(&self.form.scroll)
                     .min_h_0()
-                    .px(s.p(if font {
-                        8.
-                    } else if popup {
-                        13.
-                    } else {
-                        16.
-                    }))
-                    .py(s.p(if font || self.size.height < 440. {
-                        8.
-                    } else if popup {
-                        12.
-                    } else {
-                        16.
-                    }))
+                    .px(s.p(16.))
+                    .py(s.p(if self.size.height < 440. { 8. } else { 16. }))
                     .child(body),
             )
             .child(s.scrollbar(&self.form.scroll, cx));
@@ -608,18 +780,6 @@ impl Desktop {
                     .border_t_1()
                     .border_color(s.line)
                     .gap(s.p(6.))
-                    .when(panel == Display, |b| {
-                        b.child(
-                            s.button(
-                                "defaultColors",
-                                "arrow-clockwise",
-                                self.t("reset"),
-                                Kind::Flat,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.reset_display(cx))),
-                        )
-                        .child(spacer())
-                    })
                     .child(
                         s.button("cancel", "", self.t("cancel"), Kind::Flat)
                             .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
@@ -639,9 +799,6 @@ impl Desktop {
                         .on_click(cx.listener(move |this, _, _, cx| this.accept(panel, cx))),
                     ),
             );
-        }
-        if let Some(anchor) = self.form.anchor {
-            return menu::popup(anchor, self, frame, menu::PopupKind::Form, cx);
         }
         row()
             .absolute()
@@ -671,16 +828,16 @@ impl Desktop {
                     let Some(n) = self.numeric(key, 0., 1e9, cx) else {
                         return;
                     };
-                    self.form.draft[key] = n.into();
+                    self.prefs.values["autoPause"][key] = n.into();
                 }
-                if self.form.draft["basis"] == "none" {
-                    self.form.draft["enabled"] = false.into();
-                }
-                self.prefs.values["autoPause"] = self.form.draft.take();
                 self.save(cx);
             }
             Panel::Temperature if !self.connection.temp_on && !self.connection.temp_busy => {
-                if self.form.draft == "external" {
+                if self.prefs.text("tempSource") == "external" {
+                    let ip = self.value("tempIp", cx);
+                    if ip.is_empty() {
+                        return;
+                    }
                     let Some(port) = self
                         .value("tempPort", cx)
                         .parse::<u16>()
@@ -690,15 +847,9 @@ impl Desktop {
                         self.alert(self.t("enterValidPort"), cx);
                         return;
                     };
-                    self.prefs.values["tempIp"] = self.value("tempIp", cx).into();
+                    self.prefs.values["tempIp"] = ip.into();
                     self.prefs.values["tempPort"] = port.into();
-                }
-                self.prefs.values["tempSource"] = self.form.draft.take();
-                self.save(cx);
-            }
-            Panel::Display => {
-                if !self.apply_display(cx) {
-                    return;
+                    self.save(cx);
                 }
             }
             Panel::Number(key) => {
@@ -755,16 +906,6 @@ impl Desktop {
     }
 }
 
-pub(super) const COLOR: [&str; 4] = ["voltageColor", "currentColor", "powerColor", "tempColor"];
-const OPACITY: [&str; 4] = [
-    "opacityVoltage",
-    "opacityCurrent",
-    "opacityPower",
-    "opacityTemp",
-];
-const WIDTH: [&str; 4] = ["widthV", "widthA", "widthW", "widthT"];
-const SHIFT: [&str; 4] = ["offsetV", "offsetA", "offsetW", "offsetT"];
-
 impl Desktop {
     fn reset_display(&mut self, cx: &mut Context<Self>) {
         let defaults = Preferences::default();
@@ -772,13 +913,12 @@ impl Desktop {
             .into_iter()
             .chain(OPACITY)
         {
-            self.form.draft[key] = defaults.values[key].clone();
+            self.prefs.values[key] = defaults.values[key].clone();
         }
-        self.clear_dialog_fields();
-        cx.notify();
+        self.save(cx);
     }
 
-    fn color_picker(&mut self, key: &'static str, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
+    fn color_picker(&mut self, channel: usize, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
         let defaults = Preferences::default();
         let colors = Skin::palette(&defaults, false)
             .colors
@@ -791,203 +931,287 @@ impl Desktop {
                 .map(|n| Hsla::from(rgb(n))),
             )
             .collect::<Vec<_>>();
-        let selected = self.value(key, cx);
+        let current_hex = color_hex(self.skin.colors[channel]);
         let current = colors
             .iter()
-            .position(|&color| color_hex(color).eq_ignore_ascii_case(&selected));
+            .position(|&color| color_hex(color).eq_ignore_ascii_case(&current_hex));
+        const KEYS: [&str; 4] = ["voltageColor", "currentColor", "powerColor", "tempColor"];
         self.show_menu(
-            key,
+            KEYS[channel],
             anchor,
             colors.clone(),
             current,
             cx,
             move |this, i, cx| {
-                this.fill_field(key, color_hex(colors[i]), cx);
+                this.prefs.values["channelColors"][SIGNALS[channel]] = color_hex(colors[i]).into();
+                this.save(cx);
             },
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn display_stepper(
+        &self,
+        id: (&'static str, usize),
+        value: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: &'static str,
+        signed: bool,
+        active: bool,
+        cx: &Context<Self>,
+        apply: impl Fn(&mut Self, f64, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
+        let s = self.skin;
+        let can_dec = active && value > min + 1e-6;
+        let can_inc = active && value < max - 1e-6;
+        let dec_apply = apply.clone();
+        let inc_apply = apply;
+        let step_btn = |suffix: &'static str, icon: &'static str, ok: bool| {
+            row()
+                .id((suffix, id.1))
+                .flex_none()
+                .justify_center()
+                .w(s.p(18.))
+                .h_full()
+                .when(ok, |b| {
+                    b.cursor_pointer()
+                        .hover(move |b| b.bg(s.hover))
+                        .active(|b| b.opacity(0.75))
+                })
+                .child(s.icon(icon, 10.).text_color(if ok {
+                    s.muted
+                } else {
+                    s.faint.opacity(0.45)
+                }))
+        };
+        let dec = step_btn(
+            match id.0 {
+                "fill" => "fill-dec",
+                "lw" => "lw-dec",
+                _ => "off-dec",
+            },
+            "subtract",
+            can_dec,
+        )
+        .when(can_dec, |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                dec_apply(this, step_clamped(value, -step, min, max), cx);
+            }))
+        });
+        let inc = step_btn(
+            match id.0 {
+                "fill" => "fill-inc",
+                "lw" => "lw-inc",
+                _ => "off-inc",
+            },
+            "add",
+            can_inc,
+        )
+        .when(can_inc, |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                inc_apply(this, step_clamped(value, step, min, max), cx);
+            }))
+        });
+        row()
+            .flex_none()
+            .w(s.p(82.))
+            .h(s.p(24.))
+            .rounded(s.p(4.))
+            .overflow_hidden()
+            .bg(if active { s.surface } else { s.bg })
+            .border_1()
+            .border_color(if active { s.line } else { s.grid })
+            .child(dec)
+            .child(
+                row().flex_1().min_w_0().justify_center().child(
+                    self.num(format!("{}{unit}", format_step_value(value, signed)))
+                        .text_size(s.p(10.5))
+                        .text_color(if active { s.ink } else { s.faint }),
+                ),
+            )
+            .child(inc)
+    }
+
     fn display_options(&mut self, cx: &mut Context<Self>) -> Div {
-        let s = self.display_palette();
-        let narrow = self.size.width < 722.;
-        let fill = self.form.draft["chartFillEnabled"] == true;
-        let headings = [
-            self.t("display"),
-            "RGB".to_owned(),
-            format!("{} %", self.t("fillOpacity")),
-            format!("{} (px)", self.t("lineWidth")),
-            format!("{} %", self.t("curveOffset")),
-        ];
-        let widths = [146., 150., 103., 121., 112.];
-        let mut options =
-            col().gap(s.p(10.)).when(!narrow, |b| {
-                b.child(
-                    row().gap(s.p(8.)).children(headings.iter().zip(widths).map(
-                        |(heading, width)| s.label(heading.clone()).w(s.p(width)).flex_none(),
-                    )),
-                )
-            });
+        let s = self.skin;
+        let compact = self.size.width < 476.;
+        let fill = self.prefs.flag("chartFillEnabled");
+        let mut rows = col().gap(s.p(6.)).w_full();
+        if !compact {
+            rows = rows.child(
+                row()
+                    .gap(s.p(6.))
+                    .px(s.p(2.))
+                    .child(div().flex_1().min_w_0())
+                    .child(div().w(s.p(26.)).flex_none())
+                    .child(
+                        s.label(self.t("fillOpacity"))
+                            .w(s.p(82.))
+                            .flex_none()
+                            .truncate()
+                            .text_center()
+                            .text_size(s.p(11.)),
+                    )
+                    .child(
+                        s.label(self.t("lineWidth"))
+                            .w(s.p(82.))
+                            .flex_none()
+                            .truncate()
+                            .text_center()
+                            .text_size(s.p(11.)),
+                    )
+                    .child(
+                        s.label(self.t("curveOffset"))
+                            .id("curve-offset-head")
+                            .w(s.p(82.))
+                            .flex_none()
+                            .truncate()
+                            .text_center()
+                            .text_size(s.p(11.))
+                            .tooltip(tip(self.t("curveOffsetHint"))),
+                    ),
+            );
+        }
+        const COLOR_TIPS: [&str; 4] = ["voltageColor", "currentColor", "powerColor", "tempColor"];
         for (i, key) in ["showVoltage", "showCurrent", "showPower", "showTemp"]
             .into_iter()
             .enumerate()
         {
-            let color_key = COLOR[i];
-            let field = self.field(
-                color_key,
-                color_hex(s.colors[i]),
-                "#RRGGBB",
-                widths[1] - 40.,
-                cx,
-            );
-            let color = parse_color(&self.value(color_key, cx));
             let picker = s
                 .button(("swatch", i), "", "", Kind::Plain)
-                .w(s.p(34.))
-                .px(s.p(5.))
-                .tooltip(tip(self.t(color_key)))
-                .when(color.is_none(), |b| b.border_color(s.danger))
+                .w(s.p(26.))
+                .h(s.p(24.))
+                .px_0()
+                .tooltip(tip(self.t(COLOR_TIPS[i])))
                 .child(
                     div()
-                        .size(s.p(18.))
-                        .rounded(s.p(4.))
-                        .bg(color.unwrap_or(s.colors[i])),
+                        .size(s.p(14.))
+                        .rounded(s.p(3.))
+                        .bg(s.colors[i])
+                        .border_1()
+                        .border_color(s.ink.opacity(0.14)),
                 )
-                .on_popup(cx, move |this, anchor, cx| {
-                    this.color_picker(color_key, anchor, cx)
-                });
-            let width = self.form.draft["chartLineWidths"][SIGNALS[i]]
+                .on_popup(cx, move |this, anchor, cx| this.color_picker(i, anchor, cx));
+            let opacity = self.prefs.values[OPACITY[i]].as_f64().unwrap_or(15.);
+            let width = self.prefs.values["chartLineWidths"][SIGNALS[i]]
                 .as_f64()
                 .unwrap_or(1.5);
-            let offset = self.form.draft["chartCurveNudge"][SIGNALS[i]]
+            let offset = self.prefs.values["chartCurveNudge"][SIGNALS[i]]
                 .as_f64()
                 .unwrap_or(0.);
-            let opacity = self.form.draft[OPACITY[i]].as_f64().unwrap_or(15.);
-            let values = [(OPACITY[i], opacity), (WIDTH[i], width), (SHIFT[i], offset)];
-            let mut cells = row()
-                .reveal_on_tab(&self.form.scroll)
-                .gap(s.p(8.))
-                .flex_none();
-            for (index, (key, value)) in values.into_iter().enumerate() {
-                let field = self.field(key, value.to_string(), "", widths[index + 2], cx);
-                let cell = col()
-                    .gap(s.p(4.))
-                    .when(narrow, |b| b.child(s.label(headings[index + 2].clone())));
-                cells = cells.child(if index == 0 && !fill {
-                    cell.child(
-                        s.button(("opacity", i), "", opacity.to_string(), Kind::Disabled)
-                            .justify_start()
-                            .w(s.p(widths[2]))
-                            .bg(s.panel),
-                    )
-                } else {
-                    cell.child(field)
-                });
-            }
-            options = options.child(
+            let fill_step = self.display_stepper(
+                ("fill", i),
+                opacity,
+                0.,
+                100.,
+                5.,
+                "%",
+                false,
+                fill,
+                cx,
+                move |this, v, cx| {
+                    this.prefs.values[OPACITY[i]] = v.into();
+                    this.save(cx);
+                },
+            );
+            let width_step = self.display_stepper(
+                ("lw", i),
+                width,
+                0.5,
+                6.,
+                0.25,
+                "px",
+                false,
+                true,
+                cx,
+                move |this, v, cx| {
+                    this.prefs.values["chartLineWidths"][SIGNALS[i]] = v.into();
+                    this.save(cx);
+                },
+            );
+            let offset_step = self.display_stepper(
+                ("off", i),
+                offset,
+                -35.,
+                35.,
+                5.,
+                "%",
+                true,
+                true,
+                cx,
+                move |this, v, cx| {
+                    this.prefs.values["chartCurveNudge"][SIGNALS[i]] = v.into();
+                    this.save(cx);
+                },
+            );
+            rows = rows.child(
                 row()
-                    .gap(s.p(8.))
-                    .flex_wrap()
-                    .when(narrow, |b| b.border_t_1().border_color(s.grid).pt(s.p(10.)))
+                    .reveal_on_tab(&self.form.scroll)
+                    .gap(s.p(6.))
+                    .when(compact, |b| b.flex_wrap())
                     .child(
                         self.flag(key, LABELS[i], cx)
-                            .w(s.p(widths[0]))
-                            .reveal_on_tab(&self.form.scroll),
+                            .flex_1()
+                            .min_w(s.p(100.))
+                            .text_size(s.p(12.)),
                     )
-                    .child(
-                        row()
-                            .reveal_on_tab(&self.form.scroll)
-                            .gap(s.p(6.))
-                            .child(picker)
-                            .child(field),
-                    )
-                    .child(cells),
+                    .child(picker)
+                    .child(fill_step)
+                    .child(width_step)
+                    .child(offset_step),
             );
         }
         col()
-            .gap(s.p(13.))
+            .gap(s.p(8.))
+            .w_full()
             .child(
                 row()
                     .reveal_on_tab(&self.form.scroll)
-                    .gap(s.p(16.))
-                    .flex_wrap()
-                    .child(self.flag("chartFillEnabled", "chartFillEnabled", cx))
-                    .child(self.flag("chartAutoLineWidth", "chartAutoLineWidth", cx))
-                    .child(self.flag("statsRange", "statsRange", cx)),
+                    .justify_between()
+                    .gap(s.p(8.))
+                    .child(
+                        self.flag("chartFillEnabled", "chartFillEnabled", cx)
+                            .text_size(s.p(12.5)),
+                    )
+                    .child(
+                        s.button(
+                            "defaultColors",
+                            "arrow-clockwise",
+                            self.t("reset"),
+                            Kind::Flat,
+                        )
+                        .h(s.p(24.))
+                        .px(s.p(6.))
+                        .text_size(s.p(11.5))
+                        .text_color(s.muted)
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_display(cx))),
+                    ),
             )
-            .child(options)
-            .child(s.label(self.t("curveOffsetHint")))
+            .child(rows)
+            .child(s.hairline_h())
+            .child(
+                row()
+                    .reveal_on_tab(&self.form.scroll)
+                    .flex_wrap()
+                    .gap(s.p(14.))
+                    .child(self.flag("showDpDn", "showDpDn", cx).text_size(s.p(12.)))
+                    .child(self.flag("showCc", "showCc", cx).text_size(s.p(12.))),
+            )
+            .child(s.hairline_h())
             .child(
                 col()
                     .reveal_on_tab(&self.form.scroll)
-                    .border_t_1()
-                    .border_color(s.grid)
-                    .pt(s.p(9.))
-                    .gap(s.p(5.))
-                    .child(self.flag("showDpDn", "showDpDn", cx))
-                    .child(self.flag("showCc", "showCc", cx)),
+                    .gap(s.p(4.))
+                    .child(
+                        self.flag("statsRange", "statsRange", cx)
+                            .text_size(s.p(12.)),
+                    )
+                    .child(
+                        self.flag("chartAutoLineWidth", "chartAutoLineWidth", cx)
+                            .text_size(s.p(12.)),
+                    ),
             )
-    }
-
-    fn display_palette(&self) -> Skin {
-        let prefs = Preferences {
-            values: self.form.draft.clone(),
-            locale: self.prefs.locale,
-        };
-        Skin::palette(&prefs, self.skin.dark)
-    }
-
-    fn apply_display(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut values = self.form.draft.clone();
-        let palette = self.display_palette();
-        for i in 0..4 {
-            let color = self.value(COLOR[i], cx);
-            if parse_color(&color).is_none() {
-                self.alert(
-                    self.t("operationFailed").replace("{detail}", "RGB #RRGGBB"),
-                    cx,
-                );
-                return false;
-            }
-            if values["chartFillEnabled"] == true {
-                let Some(opacity) = self.numeric(OPACITY[i], 0., 100., cx) else {
-                    return false;
-                };
-                values[OPACITY[i]] = opacity.into();
-            }
-            let Some(width) = self.numeric(WIDTH[i], 0.5, 6., cx) else {
-                return false;
-            };
-            let Some(offset) = self.numeric(SHIFT[i], -35., 35., cx) else {
-                return false;
-            };
-            let hex = color_hex(palette.colors[i]);
-            if !hex.eq_ignore_ascii_case(&color) {
-                values["channelColors"][SIGNALS[i]] = color.into();
-            }
-            values["chartLineWidths"][SIGNALS[i]] = width.into();
-            values["chartCurveNudge"][SIGNALS[i]] = offset.into();
-        }
-        for key in [
-            "chartFillEnabled",
-            "chartAutoLineWidth",
-            "statsRange",
-            "showVoltage",
-            "showCurrent",
-            "showPower",
-            "showTemp",
-            "showDpDn",
-            "showCc",
-            "channelColors",
-            "chartLineWidths",
-            "chartCurveNudge",
-        ]
-        .into_iter()
-        .chain(OPACITY)
-        {
-            self.prefs.values[key] = values[key].take();
-        }
-        self.update_range_stats(cx);
-        self.save(cx);
-        true
     }
 }
