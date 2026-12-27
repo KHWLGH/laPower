@@ -15,7 +15,7 @@
 [![Downloads](https://img.shields.io/github/downloads/KHWLGH/laPower/total?style=flat-square)](https://github.com/KHWLGH/laPower/releases)
 [![Last commit](https://img.shields.io/github/last-commit/KHWLGH/laPower?style=flat-square)](https://github.com/KHWLGH/laPower/commits/main)
 
-[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://github.com/zed-industries/gpui)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://www.gpui.rs/)
 [![Rust](https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)](#-下載與安裝)
 
@@ -31,7 +31,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 > **平台說明：** 版本 Tag 會觸發 GitHub Actions 自動打包 Windows x64、Linux x64、macOS Intel / Apple Silicon 並發佈 Release（實際產物以各版本附件為準）。開發與主要驗證基於 Windows；macOS / Linux 的 GUI、裝置連線與 macOS 12 相容性仍需實機驗收。詳見 [開發與建置](docs/zh-TW/DEVELOPMENT.md#發佈流程)。
 
-> **提示：** 本軟體大部分藉助 Claude Code、Grok Build、Codex 等 AI 程式設計工具完成，可能仍存在未知問題，歡迎透過 [Issues](https://github.com/KHWLGH/laPower/issues) 回報。
+> **提示：** 本軟體大部分藉助 Codex、Antigravity 等 AI 程式設計工具完成，可能仍存在未知問題，歡迎透過 [Issues](https://github.com/KHWLGH/laPower/issues) 回報。
 
 ## 📸 介面預覽
 
@@ -40,7 +40,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 | 淺色主題 | 深色主題 |
 | :---: | :---: |
 | <img src="docs/screenshots/zh-TW/light-record.png" alt="監控工作區（淺色）：即時讀數卡片、8 通道圖表、時間線導航器" /><br><sub>**監控** · 即時讀數卡 / 8 通道 4 軸圖表 / 時間線導航器</sub> | <img src="docs/screenshots/zh-TW/dark-record.png" alt="監控工作區（深色）" /><br><sub>**監控** · 深色主題</sub> |
-| <img src="docs/screenshots/zh-TW/light-pd.png" alt="PD 分析工作區（淺色）：報文清單與逐欄位解碼樹" /><br><sub>**PD 分析** · 報文清單 / PDO 速覽 / 逐欄位解碼</sub> | <img src="docs/screenshots/zh-TW/dark-pd.png" alt="PD 分析工作區（深色）" /><br><sub>**PD 分析** · 深色主題</sub> |
+| <img src="docs/screenshots/zh-TW/light-pd.png" alt="PD 分析工作區（淺色）：報文清單與三層橫向表" /><br><sub>**PD 分析** · 報文清單 / PDO 速覽 / 逐欄位解碼</sub> | <img src="docs/screenshots/zh-TW/dark-pd.png" alt="PD 分析工作區（深色）" /><br><sub>**PD 分析** · 深色主題</sub> |
 | <img src="docs/screenshots/zh-TW/light-trigger.png" alt="協定控制工作區（淺色）：PDM、PDO 清單與偵測記錄" /><br><sub>**協定控制** · PDM / PDO / 協定偵測與電壓觸發</sub> | <img src="docs/screenshots/zh-TW/dark-trigger.png" alt="協定控制工作區（深色）" /><br><sub>**協定控制** · 深色主題</sub> |
 | <img src="docs/screenshots/zh-TW/light-settings.png" alt="淺色設定頁，包含固定目錄、外觀選項與字型即時預覽" /><br><sub>**設定** · 主題 / 自訂背景 / 語言 / 字型預覽</sub> | <img src="docs/screenshots/zh-TW/dark-settings.png" alt="設定頁（深色）" /><br><sub>**設定** · 深色主題</sub> |
 | <img src="docs/screenshots/zh-TW/light-detection.png" alt="協定偵測（淺色主題）" /><br><sub>**協定偵測** · 逐協定狀態 / 電壓檔位 / 獨立依據</sub> | <img src="docs/screenshots/zh-TW/dark-detection.png" alt="協定偵測（深色主題）" /><br><sub>**協定偵測** · 深色主題</sub> |
@@ -115,7 +115,7 @@ laPower 是一款支援維簡 (WITRN) USB 電壓電流表與 POWER-Z KM003C/KM00
 
 - **Windows 10 / 11 (x64)**：至 [Releases](https://github.com/KHWLGH/laPower/releases/latest) 下載 `.msi`、`.exe`（NSIS）安裝包或免安裝便攜版 `*_windows-x64_portable.zip`（解壓後執行 `laPower.exe`）。原生視窗使用 Direct3D 11。通常無需額外安裝驅動；未簽章安裝包首次執行可能觸發 SmartScreen 提示。
 - **macOS 12+**：Intel Mac 下載 `macos-x64` `.dmg`，Apple Silicon（M1 及以後）下載 `macos-arm64` `.dmg`，將 `laPower.app` 拖入 Applications。建置採用 ad-hoc 簽章，首次遭 Gatekeeper 攔截時請至「系統設定 → 隱私與安全性」允許開啟；舊系統相容性與編譯說明見 [macOS 自行編譯](docs/zh-TW/DEVELOPMENT.md#macos-自行編譯)。
-- **Linux (x64)**：下載 `linux-x64` `.deb`（`sudo apt install ./laPower_<版本>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<版本>_linux-x64.rpm`）或 `.AppImage`（`chmod +x` 後執行）。圖形介面支援 X11 與 Wayland，需要可用的顯示卡驅動程式。連接儀表前須先設定 [udev 規則](docs/zh-TW/DEVELOPMENT.md#udev-規則必需)。發佈頁 `SHA256SUMS` 可校驗全部八個產物。
+- **Linux (x64)**：下載 `linux-x64` `.deb`（`sudo apt install ./laPower_<版本>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<版本>_linux-x64.rpm`）或 `.AppImage`（`chmod +x` 後執行）。圖形介面支援 X11 與 Wayland，需要支援 Vulkan（`libvulkan1` / `vulkan-loader`）的可用顯示卡驅動程式。連接儀表前須先設定 [udev 規則](docs/zh-TW/DEVELOPMENT.md#udev-規則必需)。發佈頁 `SHA256SUMS` 可校驗全部八個產物。
 
 ## 🚀 快速上手
 
@@ -171,5 +171,5 @@ Copyright (C) 2026 KHWLGH
 
 - [提交 Issue 或建議](https://github.com/KHWLGH/laPower/issues)
 - [維簡 (WITRN) 官方網站](https://www.witrn.com/)
-- [GPUI](https://github.com/zed-industries/gpui)
+- [GPUI](https://www.gpui.rs/)
 - [Rust 官方網站](https://www.rust-lang.org/)

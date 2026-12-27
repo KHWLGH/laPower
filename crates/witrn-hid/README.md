@@ -42,15 +42,18 @@ pairs and chunked extended messages resolve across the stream with no bookkeepin
 your side. If you keep your own message history — for scrubbing back through a
 capture — pass the context explicitly and the device's own state is left alone.
 
+## Features
+
+- `serde` *(default)* — `Serialize` for sample types and forwarded `usbpd-parser` metadata.
+
 ## Example
 
 ```console
-$ cargo run --example monitor -- --list
-$ cargo run --example monitor
+$ cargo run -p witrn-hid --example monitor -- --list
+$ cargo run -p witrn-hid --example monitor
 ```
 
-See the [workspace README](../../README.md) for the full picture, including how this
-differs from the Python original.
+See the [workspace README](../../README.md) for how laPower uses this crate.
 
 ## Copyright and license
 

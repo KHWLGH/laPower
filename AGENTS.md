@@ -95,7 +95,7 @@ cargo xtask check
 - 修改 Cargo 运行依赖、内置组件或许可输入后，运行 `cargo xtask components` 更新并提交 `assets/third-party-components.json` 与 `assets/legal-notices.json`，再运行 `cargo xtask components --check`。缺少依赖源码时先运行 `cargo fetch --locked`。不要手改生成清单。
 - 版本统一使用 `cargo xtask version X.Y.Z`，不逐个手改清单或锁文件。发布准备使用 `cargo xtask release prepare X.Y.Z --date YYYY-MM-DD --dry-run` 预览，确认版本和日期后再执行去掉 `--dry-run` 的命令。
 - 日常更新日志维护 `changelog/unreleased/zh-CN.md`；发布前整理中文并生成、校对英文。历史正文保存在 `changelog/<version>/`，根目录 `CHANGELOG.md` 只维护索引。
-- 每次发布准备必须重新生成并逐张检查四语 × 浅深主题 × 四页面的完整 32 张截图，用 `cargo xtask showcase --output docs/screenshots` 写入文档目录，同步四语 README 的截图说明。详细顺序见开发文档的发布流程。
+- 每次发布准备必须用 `cargo xtask showcase --output docs/screenshots` 重新生成全套文档截图（共 72 张，含协议检测与报告示例）并逐张检查四语 × 浅深主题 × 四页面的 32 张必检截图，同步四语 README 的截图说明。详细顺序见开发文档的发布流程。
 - 正式发布的安装包统一由 GitHub Actions 构建、校验并上传。本地完成发布文案、截图和必要质量检查后推送版本 Tag，无需本地预构建安装包。
 - 推送 `vX.Y.Z` Tag 会触发 CI 打包并自动公开 Release；只在用户明确要求发布时执行。编写文档或普通功能修改不自动升版、归档日志或发布。
 

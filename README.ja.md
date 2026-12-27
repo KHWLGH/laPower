@@ -15,7 +15,7 @@
 [![Downloads](https://img.shields.io/github/downloads/KHWLGH/laPower/total?style=flat-square)](https://github.com/KHWLGH/laPower/releases)
 [![Last commit](https://img.shields.io/github/last-commit/KHWLGH/laPower?style=flat-square)](https://github.com/KHWLGH/laPower/commits/main)
 
-[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://github.com/zed-industries/gpui)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://www.gpui.rs/)
 [![Rust](https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)](#-ダウンロードとインストール)
 
@@ -31,7 +31,7 @@ laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデス�
 
 > **プラットフォームについて：** バージョンタグのプッシュにより GitHub Actions が Windows x64、Linux x64、macOS Intel／Apple Silicon をパッケージ化し、チェック通過後に Release を公開します（実際の配布物は各 Release を参照）。開発と主な検証は Windows で行っており、macOS／Linux の GUI・実機接続および macOS 12 互換性は実機確認が必要です。詳細は[開発とビルド](docs/ja/DEVELOPMENT.md#リリース手順)を参照してください。
 
-> **補足：** 本ソフトウェアの多くは Claude Code、Grok Build、Codex などの AI コーディングツールを用いて制作しており、未知の問題が残っている場合があります。[Issues](https://github.com/KHWLGH/laPower/issues) からご報告ください。
+> **補足：** 本ソフトウェアの多くは Codex や Antigravity などの AI コーディングツールを用いて制作しており、未知の問題が残っている場合があります。[Issues](https://github.com/KHWLGH/laPower/issues) からご報告ください。
 
 ## 📸 画面プレビュー
 
@@ -40,7 +40,7 @@ laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデス�
 | ライトテーマ | ダークテーマ |
 | :---: | :---: |
 | <img src="docs/screenshots/ja/light-record.png" alt="モニター（ライト）：測定値カード、8 チャンネルのグラフ、タイムラインナビゲーター" /><br><sub>**モニター** · 測定値カード / 8 チャンネル・4 軸 / タイムライン</sub> | <img src="docs/screenshots/ja/dark-record.png" alt="モニター（ダーク）" /><br><sub>**モニター** · ダークテーマ</sub> |
-| <img src="docs/screenshots/ja/light-pd.png" alt="PD 分析（ライト）：メッセージ一覧とフィールドごとのデコードツリー" /><br><sub>**PD 分析** · メッセージ一覧 / PDO 概要 / フィールドデコード</sub> | <img src="docs/screenshots/ja/dark-pd.png" alt="PD 分析（ダーク）" /><br><sub>**PD 分析** · ダークテーマ</sub> |
+| <img src="docs/screenshots/ja/light-pd.png" alt="PD 分析（ライト）：メッセージ一覧と 3 層横表デコード" /><br><sub>**PD 分析** · メッセージ一覧 / PDO 概要 / フィールドデコード</sub> | <img src="docs/screenshots/ja/dark-pd.png" alt="PD 分析（ダーク）" /><br><sub>**PD 分析** · ダークテーマ</sub> |
 | <img src="docs/screenshots/ja/light-trigger.png" alt="プロトコル制御（ライト）：PDM、PDO 一覧、検出ログ" /><br><sub>**プロトコル制御** · PDM / PDO / プロトコル検出・電圧要求</sub> | <img src="docs/screenshots/ja/dark-trigger.png" alt="プロトコル制御（ダーク）" /><br><sub>**プロトコル制御** · ダークテーマ</sub> |
 | <img src="docs/screenshots/ja/light-settings.png" alt="ライトテーマの設定画面。固定目次、外観の設定、フォントのリアルタイムプレビューを表示" /><br><sub>**設定** · テーマ / カスタム背景 / 言語 / フォントのプレビュー</sub> | <img src="docs/screenshots/ja/dark-settings.png" alt="設定（ダーク）" /><br><sub>**設定** · ダークテーマ</sub> |
 | <img src="docs/screenshots/ja/light-detection.png" alt="プロトコル検出（ライトテーマ）" /><br><sub>**プロトコル検出** · プロトコル別の状態 / 電圧 / 個別の根拠</sub> | <img src="docs/screenshots/ja/dark-detection.png" alt="プロトコル検出（ダークテーマ）" /><br><sub>**プロトコル検出** · ダークテーマ</sub> |
@@ -92,7 +92,7 @@ laPower は WITRN USB 電力計および POWER-Z KM003C/KM002C 向けのデス�
 
 ### インターフェイス
 
-- タブ式ワークスペース（モニター／PD 分析／プロトコル制御／設定）とタイトルバー常設のデバイス接続欄により、どの画面からでも接続・切断できます。
+- タブ式ワークスペース（モニター／PD 分析／プロトコル制御／設定）とタイトルバー常設のデバイス接続欄により、どの画面からでも接続・切断できます。プロトコル制御タブは常時表示され、対応する POWER-Z 計器を接続すると操作が有効になります。
 - **システム／ライト／ダーク**の配色に、ニュートラルなライト・グラファイト基調と控えめなブルーアクセント、等幅の数値、リアルタイムミニ波形、レベルバー、枠なしアンカードロップダウンを採用しています。ローカルの PNG、JPEG、WebP を背景に設定し、不透明度とぼかしを調整できます。
 - **English・简体中文・繁體中文・日本語**の 4 言語を接続・記録・グラフ状態を保ったまま即時切替でき、システムロケール自動検出に対応します（規則は[言語の選択](docs/ja/DEVELOPMENT.md#言語の選択)を参照）。
 - **UI スケール 50–200%**。macOS は標準ウィンドウボタン、Windows は Win11 スナップレイアウト、Windows／Linux は右側のウィンドウボタンを使用します。
@@ -115,7 +115,7 @@ WITRN は VID `0x0716` で列挙するため、表にないモデルや派生フ
 
 - **Windows 10／11（x64）**：[Releases](https://github.com/KHWLGH/laPower/releases/latest) から `.msi`、`.exe`（NSIS）、またはポータブル版 `*_windows-x64_portable.zip`（展開して `laPower.exe` を実行、GPUI 版は Direct3D 11 を使用）を取得します。標準 HID／WinUSB を使用するため通常は追加ドライバー不要です（未署名のため初回 SmartScreen が表示される場合があります）。
 - **macOS 12+**：Intel Mac は `macos-x64` `.dmg`、Apple Silicon は `macos-arm64` `.dmg` を開き `laPower.app` を Applications へコピーします。ad-hoc 署名のみのため、初回 Gatekeeper 遮断時は「システム設定 → プライバシーとセキュリティ」で許可してください。ビルド詳細と互換範囲は[macOS でのビルド](docs/ja/DEVELOPMENT.md#macos-でのビルド)を参照してください。
-- **Linux（x64）**：`linux-x64` の `.deb`（`sudo apt install ./laPower_<version>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<version>_linux-x64.rpm`）、または `.AppImage`（`chmod +x` 後に実行）を利用します。X11 と Wayland に対応し、動作するグラフィックスドライバーが必要です。接続前に [udev ルール](docs/ja/DEVELOPMENT.md#udev-ルール必須)を設定してください。`SHA256SUMS` で全 8 パッケージを検証できます。
+- **Linux（x64）**：`linux-x64` の `.deb`（`sudo apt install ./laPower_<version>_linux-x64.deb`）、`.rpm`（`sudo dnf install ./laPower_<version>_linux-x64.rpm`）、または `.AppImage`（`chmod +x` 後に実行）を利用します。X11 と Wayland に対応し、Vulkan（`libvulkan1` / `vulkan-loader`）対応のグラフィックスドライバーが必要です。接続前に [udev ルール](docs/ja/DEVELOPMENT.md#udev-ルール必須)を設定してください。`SHA256SUMS` で全 8 パッケージを検証できます。
 
 ## 🚀 クイックスタート
 
@@ -171,5 +171,5 @@ Copyright (C) 2026 KHWLGH
 
 - [問題・提案の報告](https://github.com/KHWLGH/laPower/issues)
 - [WITRN 公式サイト](https://www.witrn.com/)
-- [GPUI](https://github.com/zed-industries/gpui)
+- [GPUI](https://www.gpui.rs/)
 - [Rust 公式サイト](https://www.rust-lang.org/)

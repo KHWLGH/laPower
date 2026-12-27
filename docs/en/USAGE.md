@@ -33,7 +33,7 @@ On the left are `Monitor`, `PD analysis`, and `Protocol control`; on the right a
 | Entry | Purpose |
 | --- | --- |
 | `Monitor` | Live readings, chart recording, markers, CSV import/export, and report export |
-| `PD analysis` | USB-PD capture, field-tree inspection, and PD JSON import/export |
+| `PD analysis` | USB-PD capture, three-tier horizontal table inspection, and PD JSON import/export |
 | `Protocol control` | POWER-Z PDM sessions, protocol detection, and voltage requests (always visible; actions enable on supported KM003C/KM002C connections) |
 | Settings gear | Appearance & language, Charts & recording, Keyboard shortcuts, Recovery & reset, and About |
 
@@ -272,7 +272,7 @@ Language switches take effect immediately without losing recordings or connectio
 
 | Setting | Meaning and default |
 | --- | --- |
-| `Chart headroom` | `Automatic` scales to peaks across visible channels; `Custom` accepts 0–100% |
+| `Chart headroom` | `Automatic` (default 25% headroom over visible channel peaks); `Custom` accepts 0–100% |
 | `Adjust line thickness on zoom` | On by default; automatically scales line width with zoom level |
 | `Record current direction` | Off by default; preserves signed current for new recordings/imports while integrating magnitudes |
 | `Mark immediately` | Off by default; skips the label prompt when adding markers |
@@ -345,7 +345,7 @@ Select a source and connect via [Temperature service](#temperature-service) (def
 
 ### No new PD messages
 
-Verify device connection and `Follow recording` (linked capture requires active Monitor recording), and replug the tested USB link to trigger a fresh handshake. In independent mode, click `Continue recording` if paused and check active filters.
+Verify device connection and `Follow recording` (linked capture requires active Monitor recording), and replug the tested USB link to trigger a fresh handshake. In independent mode, click `Resume` if paused and check active filters.
 
 ### Long recordings on macOS
 

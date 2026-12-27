@@ -21,7 +21,7 @@
 
 ## 必要な環境
 
-Git、rustup、Rust stable、rustfmt、Clippy と各 OS のビルドツールを用意します。デスクトップアプリは GPUI 0.3.0 を使用し、依存バージョンは `Cargo.lock` に固定しています。各プロトコルライブラリの最低 Rust バージョンは各マニフェストを参照してください。Windows 10/11 x64 では PowerShell 7、Rust GNU、Zig、Direct3D 11、Linux では X11 または Wayland とグラフィックスドライバー、macOS では Xcode と Command Line Tools が必要です。
+Git、rustup、Rust stable、rustfmt、Clippy と各 OS のビルドツールを用意します。デスクトップアプリは GPUI 0.3.0 を使用し、依存バージョンは `Cargo.lock` に固定しています。3 つのプロトコルライブラリはいずれもワークスペースのルート `Cargo.toml` から `rust-version = "1.85"` を継承します。Windows 10/11 x64 では PowerShell 7、Rust GNU、Zig、Direct3D 11、Linux では X11 または Wayland とグラフィックスドライバー、macOS では Xcode と Command Line Tools が必要です。
 
 ## ビルドと実行
 
@@ -280,7 +280,7 @@ while True:
 ### トラブルシューティング
 
 - **接続タイムアウト**：IP・ポート・別ホスト時の `0.0.0.0` バインド・ファイアウォールを確認。
-- **接続済みだが `--`**：単位や JSON を使わず数値＋改行（LF／CRLF）のみ送信。
+- **接続済みだが `—`**：単位や JSON を使わず数値＋改行（LF／CRLF）のみ送信。
 - **値の異常ジャンプ**：改行漏れで 256 バイトを超過・破棄されていないか確認。
 - **`取得元` を変更できない**：先に本体 `温度サービス` ボタンで切断。
 

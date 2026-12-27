@@ -34,14 +34,18 @@ loop {
 
 PD 报告由内置 `Parser` 解码，自动保留 `Source_Capabilities`／`Request` 对应关系和分块扩展报文的上下文，无需调用方额外管理。回看捕获等需要自有消息历史的场景，可以显式传入上下文，不改变设备内部状态。
 
+## Features
+
+- `serde`（默认开启）：为样本类型及透传的 `usbpd-parser` 元数据提供 `Serialize`。
+
 ## 示例
 
 ```console
-$ cargo run --example monitor -- --list
-$ cargo run --example monitor
+$ cargo run -p witrn-hid --example monitor -- --list
+$ cargo run -p witrn-hid --example monitor
 ```
 
-完整项目说明及与 Python 原版的区别见[项目 README](../../README.zh-CN.md)。
+项目整体说明见[项目 README](../../README.zh-CN.md)。
 
 ## 版权与许可
 

@@ -40,11 +40,10 @@ the `ParseError` instead.
 ## Example
 
 ```console
-$ cargo run --example decode -- A1612C91010E4121A4C1
+$ cargo run -p usbpd-parser --example decode -- A1612C91010E4121A4C1
 ```
 
-See the [workspace README](../../README.md) for the full picture, including how this
-differs from the Python original.
+See the [workspace README](../../README.md) for how laPower uses this crate.
 
 ## Copyright and license
 

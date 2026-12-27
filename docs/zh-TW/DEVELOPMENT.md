@@ -21,7 +21,7 @@
 
 ## 環境要求
 
-應用程式使用 Rust stable、GPUI 0.3.0 和 `Cargo.lock` 鎖定的相依套件。安裝 Git、rustup、rustfmt 及 Clippy。三個協定函式庫的最低 Rust 版本見各自清單。Windows 10/11 x64 使用 PowerShell 7、Rust GNU、Zig 和 Direct3D 11。Linux 需要 X11 或 Wayland 及顯示卡驅動程式，macOS 需要 Xcode 和 Command Line Tools。
+應用程式使用 Rust stable、GPUI 0.3.0 和 `Cargo.lock` 鎖定的相依套件。安裝 Git、rustup、rustfmt 及 Clippy。三個協定函式庫均從工作區根 `Cargo.toml` 繼承 `rust-version = "1.85"`。Windows 10/11 x64 使用 PowerShell 7、Rust GNU、Zig 和 Direct3D 11。Linux 需要 X11 或 Wayland 及顯示卡驅動程式，macOS 需要 Xcode 和 Command Line Tools。
 
 ## 建置與運行
 
@@ -280,7 +280,7 @@ while True:
 ### 故障排查
 
 - **連線逾時**：檢查 IP、連接埠、跨機服務端是否綁定 `0.0.0.0` 及防火牆放行情況。
-- **已連線但顯示 `--`**：確保僅傳送純數字加換行（LF/CRLF 均可），勿附帶單位或 JSON 包裝。
+- **已連線但顯示 `—`**：確保僅傳送純數字加換行（LF/CRLF 均可），勿附帶單位或 JSON 包裝。
 - **數值異常跳變**：檢查是否缺失換行符導致多筆資料拼接並超過 256 位元組被丟棄。
 - **無法切換 `來源`**：先點擊 `溫度服務` 主按鈕中斷連線。
 

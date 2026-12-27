@@ -15,7 +15,7 @@
 [![Downloads](https://img.shields.io/github/downloads/KHWLGH/laPower/total?style=flat-square)](https://github.com/KHWLGH/laPower/releases)
 [![Last commit](https://img.shields.io/github/last-commit/KHWLGH/laPower?style=flat-square)](https://github.com/KHWLGH/laPower/commits/main)
 
-[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://github.com/zed-industries/gpui)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3.0-E95718?style=flat-square)](https://www.gpui.rs/)
 [![Rust](https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square)](#-download-and-installation)
 
@@ -31,7 +31,7 @@ Besides voltage, current, power, and temperature, laPower records **D+ / D− / 
 
 > **Platforms:** Version tags trigger GitHub Actions builds for Windows x64, Linux x64, macOS Intel, and Apple Silicon, publishing a Release after checks pass (refer to each release's actual assets). Development and primary verification take place on Windows; macOS/Linux GUI, device connections, and macOS 12 compatibility require hardware verification. See [Development and build](docs/en/DEVELOPMENT.md#release-process).
 
-> **Note:** Much of this software was created with AI coding tools such as Claude Code, Grok Build, and Codex, and unknown issues may remain. Please report problems via [Issues](https://github.com/KHWLGH/laPower/issues).
+> **Note:** Much of this software was created with AI coding tools such as Codex and Antigravity, and unknown issues may remain. Please report problems via [Issues](https://github.com/KHWLGH/laPower/issues).
 
 ## 📸 Interface preview
 
@@ -40,7 +40,7 @@ These native GPUI screenshots are rendered from simulated data via `cargo xtask 
 | Light theme | Dark theme |
 | :---: | :---: |
 | <img src="docs/screenshots/en/light-record.png" alt="Monitor in light mode: live reading cards, eight-channel chart and timeline navigator" /><br><sub>**Monitor** · Live cards / 8 channels and 4 axes / timeline navigator</sub> | <img src="docs/screenshots/en/dark-record.png" alt="Monitor in dark mode" /><br><sub>**Monitor** · Dark theme</sub> |
-| <img src="docs/screenshots/en/light-pd.png" alt="PD analysis in light mode: message list and decoded field tree" /><br><sub>**PD analysis** · Message list / PDO summaries / field decoding</sub> | <img src="docs/screenshots/en/dark-pd.png" alt="PD analysis in dark mode" /><br><sub>**PD analysis** · Dark theme</sub> |
+| <img src="docs/screenshots/en/light-pd.png" alt="PD analysis in light mode: message list and three-tier horizontal tables" /><br><sub>**PD analysis** · Message list / PDO summaries / field decoding</sub> | <img src="docs/screenshots/en/dark-pd.png" alt="PD analysis in dark mode" /><br><sub>**PD analysis** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-trigger.png" alt="Protocol control in light mode: PDM, PDO list and detection log" /><br><sub>**Protocol control** · PDM / PDO / protocol detection and voltage requests</sub> | <img src="docs/screenshots/en/dark-trigger.png" alt="Protocol control in dark mode" /><br><sub>**Protocol control** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-settings.png" alt="Settings in light mode with section navigation, appearance options, and a live font preview" /><br><sub>**Settings** · Theme / custom background / language / font preview</sub> | <img src="docs/screenshots/en/dark-settings.png" alt="Settings in dark mode" /><br><sub>**Settings** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-detection.png" alt="Protocol detection (Light theme)" /><br><sub>**Protocol detection** · Per-protocol status / voltages / individual evidence</sub> | <img src="docs/screenshots/en/dark-detection.png" alt="Protocol detection (Dark theme)" /><br><sub>**Protocol detection** · Dark theme</sub> |
@@ -115,7 +115,7 @@ Formerly named WITRN-RS, laPower uses the identifier `io.github.khwlgh.lapower` 
 
 - **Windows 10/11 (x64)**: download the `.msi`, `.exe` (NSIS), or portable `*_windows-x64_portable.zip` (extract and run `laPower.exe`) from [Releases](https://github.com/KHWLGH/laPower/releases/latest). The native window uses Direct3D 11. System HID/WinUSB drivers typically bind automatically; unsigned installers may trigger SmartScreen on first run.
 - **macOS 12+**: download `macos-x64` `.dmg` for Intel or `macos-arm64` `.dmg` for Apple Silicon and drag `laPower.app` to Applications. Builds use ad-hoc signing; if Gatekeeper blocks first launch, allow it in System Settings → Privacy & Security. See [Building on macOS](docs/en/DEVELOPMENT.md#building-on-macos) for build details and acceptance limits.
-- **Linux (x64)**: download `linux-x64` `.deb` (`sudo apt install ./laPower_<version>_linux-x64.deb`), `.rpm` (`sudo dnf install ./laPower_<version>_linux-x64.rpm`), or `.AppImage` (`chmod +x` and run). Use a graphics driver compatible with X11 or Wayland. Configure [udev rules](docs/en/DEVELOPMENT.md#udev-rules-required) before connecting a meter. Verify all eight packages with `SHA256SUMS`.
+- **Linux (x64)**: download `linux-x64` `.deb` (`sudo apt install ./laPower_<version>_linux-x64.deb`), `.rpm` (`sudo dnf install ./laPower_<version>_linux-x64.rpm`), or `.AppImage` (`chmod +x` and run). Use a Vulkan-capable graphics driver (`libvulkan1` / `vulkan-loader`) compatible with X11 or Wayland. Configure [udev rules](docs/en/DEVELOPMENT.md#udev-rules-required) before connecting a meter. Verify all eight packages with `SHA256SUMS`.
 
 ## 🚀 Quick start
 
@@ -171,5 +171,5 @@ This copyright notice covers only KHWLGH's own contributions. Other authors reta
 
 - [Report an issue or suggestion](https://github.com/KHWLGH/laPower/issues)
 - [WITRN website](https://www.witrn.com/)
-- [GPUI](https://github.com/zed-industries/gpui)
+- [GPUI](https://www.gpui.rs/)
 - [Rust website](https://www.rust-lang.org/)

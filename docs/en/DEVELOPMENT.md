@@ -21,7 +21,7 @@
 
 ## Requirements
 
-Install Git, rustup, stable Rust with rustfmt and Clippy, and the platform tools below. The desktop app uses GPUI 0.3.0 with dependencies pinned in `Cargo.lock`. See each protocol crate's manifest for its minimum Rust version. Windows 10/11 x64 uses PowerShell 7, Rust GNU, Zig and Direct3D 11. Linux needs X11 or Wayland and a graphics driver. macOS builds use Xcode and Command Line Tools.
+Install Git, rustup, stable Rust with rustfmt and Clippy, and the platform tools below. The desktop app uses GPUI 0.3.0 with dependencies pinned in `Cargo.lock`. All three protocol crates inherit `rust-version = "1.85"` from the workspace root `Cargo.toml`. Windows 10/11 x64 uses PowerShell 7, Rust GNU, Zig and Direct3D 11. Linux needs X11 or Wayland and a graphics driver. macOS builds use Xcode and Command Line Tools.
 
 ## Build and run
 
@@ -280,9 +280,9 @@ while True:
 ### Troubleshooting
 
 - **Connection timeout**: check IP, port, `0.0.0.0` binding on remote hosts, and firewall rules.
-- **Connected but shows `--`**: send bare decimal numbers plus LF/CRLF only (no units or JSON wrappers).
+- **Connected but shows `—`**: send bare decimal numbers plus LF/CRLF only (no units or JSON wrappers).
 - **Erratic jumps**: verify every value ends with a newline so lines stay under 256 bytes.
-- **Locked `Source` radio**: disconnect via the `Temperature service` main button first.
+- **Locked `Source` selector**: disconnect via the `Temperature service` main button first.
 
 ## Contributing
 

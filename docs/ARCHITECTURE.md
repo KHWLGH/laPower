@@ -35,7 +35,7 @@
 
 ## GPUI 原生窗口
 
-`desktop/mod.rs` 创建 1280 × 800 的主窗口，最小尺寸为 900 × 600。`shell.rs` 和 `theme.rs` 负责标题栏、命令栏、工作区入口、底栏与主题。监控保留左侧读数、右侧主图和底部时间线，PD 支持上下或左右分栏，协议控制保留右侧命令历史，设置使用分区目录。`input.rs` 在 UTF-8 字符边界与平台 UTF-16 选区之间转换，处理输入法和剪贴板。
+`desktop/mod.rs` 创建 1280 × 800 的主窗口，最小尺寸为 900 × 600。`shell.rs` 和 `theme.rs` 负责标题栏、命令栏、工作区入口、底栏与主题，`menu.rs` 与 `dialog.rs` 分别承载锚定下拉浮层（`popover_frame`）和居中模态框，`scroll.rs` 提供纵向、可变行高列表与横向覆盖滚动条（`scrollbar` / `list_scrollbar` / `h_scrollbar`）。监控保留左侧读数、右侧主图和底部时间线，PD 支持上下或左右分栏，协议控制保留右侧命令历史，设置使用分区目录。`input.rs` 在 UTF-8 字符边界与平台 UTF-16 选区之间转换，处理输入法和剪贴板。
 
 `Desktop` 管理界面状态，用 `Arc<AppState>` 访问设备与任务。设备操作、文件处理和耗时计算交给后台，完成后通过 GPUI 上下文更新实体。`SkinKey` 缓存主题与缩放计算结果，监控侧栏拆分为 `monitor::SidebarView` 并在读数与布局未变化时通过 `AnyView::cached` 复用 prepaint/paint，避免图表拖动、缩放或悬停时重建读数卡与微波形。`Preferences` 从 `settings.json` 的 `appSettings` 合并默认值，保留未知字段，兼容旧曲线偏移、背景透明度和临时恢复开关。语言变化只更新词典、菜单与显示。设置按修订号写入，经 `BufWriter` 缓冲写入同目录临时文件，刷新并同步后替换目标。
 
@@ -105,7 +105,7 @@ flowchart TB
 Interface 0 Vendor Bulk 与 CDC 串口控制：`protocol::auth`（AES-128-ECB）、`protocol::queue`（20 字节 AdcQueue）、`transport::bulk`（连接、认证、StartGraph/StopGraph）、`trigger`（CDC 命令）及 `detection`（有时限可取消的扫描/回退/补探状态机，普通/完整预算 240/420 秒，正常结束或取消后 15 秒内复位并验证 5 V）。
 
 - `TriggerSession::run_with_detection` 通过 `Notice::TriggerProgress` 传递绑定设备代次和请求 ID 的快照；协议能力项区分 PD 与 UFCS（保留 `NUM` 编号），`VoltageCache` 仅由唯一 Bulk 采集线程写入并用 5 个新鲜样本中位数校验（5 V `vSafe5V` 容差 ±500 mV，其余目标按 `max(200 mV, 3%)`，500 ms 稳定期、最长 12 秒）。
-- 列表扫描（`entry list` / `entry list+`）采用 45 秒空闲超时，未返回 `done` 时按 `entry list+ → entry list → 剩余协议逐项补探` 优雅回退；检测忽略列表扫描中的 PD 状态，独立执行 `reset → entry pd → pd pdo`；PD 版本优先采用完整非扩展 `Get_Revision` 帧，其次为扫描明确声明的 PD 3.0/3.1/3.2，最后为结构化 PDO 下限（PPS ≥ 3.0、EPR ≥ 3.1、SPR AVS ≥ 3.2）。
+- 列表扫描的空闲超时为 `entry list` 45 秒（`IDLE_LIST`）、`entry list+` 90 秒（`IDLE_LIST_PLUS`），未返回 `done` 时按 `entry list+ → entry list → 剩余协议逐项补探` 优雅回退；检测忽略列表扫描中的 PD 状态，独立执行 `reset → entry pd → pd pdo`；PD 版本优先采用完整非扩展 `Get_Revision` 帧，其次为扫描明确声明的 PD 3.0/3.1/3.2，最后为结构化 PDO 下限（PPS ≥ 3.0、EPR ≥ 3.1、SPR AVS ≥ 3.2）。
 
 ## HID 报文布局
 

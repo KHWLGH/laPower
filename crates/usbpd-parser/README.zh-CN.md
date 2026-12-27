@@ -32,10 +32,10 @@ assert_eq!(pdo.get("Voltage").unwrap().value().as_str(), Some("5.0V"));
 ## 示例
 
 ```console
-$ cargo run --example decode -- A1612C91010E4121A4C1
+$ cargo run -p usbpd-parser --example decode -- A1612C91010E4121A4C1
 ```
 
-完整项目说明及与 Python 原版的区别见[项目 README](../../README.zh-CN.md)。
+项目整体说明见[项目 README](../../README.zh-CN.md)。
 
 ## 版权与许可
 
