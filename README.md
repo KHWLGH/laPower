@@ -71,14 +71,14 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 ### USB-PD analysis
 
 - Decodes SOP/SOP′ control, data, and extended messages, plus Hard Reset and Cable Reset.
-- Message list with role-direction badges (`SRC → SNK`, `SRC|SNK → Plug`) and **PDO/RDO summaries**, such as `Fixed: 5.0V 9.0V 12.0V 15.0V 20.0V SPR AVS: 9-15V@3.0A PPS: 5.0-21.0V` or `Position:7 PPS:8.0V,3.45A`.
-- Detail panel unpacks each frame **word by word** in 3-tier color-coded horizontal tables: cyan raw frame words → blue message header fields (with role highlighting) → green bit-field tables per Data Object / PDO.
+- Message list with non-truncating role-direction labels (`SRC → SNK`, `SRC|SNK → Plug`) and **multi-line wrapped PDO/RDO summaries**, such as `Fixed: 5.0V 9.0V 12.0V 15.0V 20.0V SPR AVS: 9-15V@3.0A PPS: 5.0-21.0V` or `Position:7 PPS:8.0V,3.45A`.
+- Detail panel unpacks each frame **word by word** in 3-tier color-coded horizontal tables: cyan raw frame words → blue message header fields (with role highlighting) → green bit-field tables per Data Object / PDO; both list and detail panes support horizontal scrollbars and `Shift+Wheel` panning.
 - Filter by message type and toggle off GoodCRC link-layer acknowledgements.
-- **Follow recording** synchronizes PD capture start/pause/clear with Monitor; a virtualized list keeps hundreds of thousands of entries scrollable.
+- **Follow recording** synchronizes PD capture start/pause/clear with Monitor; a variable-height virtualized list keeps hundreds of thousands of entries scrollable.
 
 ### High-performance charts
 
-- Native plots support **8 traces and 4 aligned axes** (A, V, W, °C). Dense regions retain the first, last, minimum, and maximum samples per time bucket and preserve gaps. Cursor values, statistics, and energy use the original samples.
+- Native plots support **8 traces and 4 aligned axes** (A, V, W, °C) with height-adaptive 3–7 engineering divisions, 1 px colored axis spines with inward ticks, and symmetric temperature scaling. Dense regions retain the first, last, minimum, and maximum samples per time bucket and preserve gaps. Cursor values, statistics, and energy use the original samples.
 - Zoom with the wheel, drag to pan, or follow the recording on the plot and timeline. Vertical axes and overview bounds stay fixed during a gesture and catch up after release. See [performance measurements](docs/en/PERFORMANCE.md).
 - A mouse-following crosshair HUD stays locked to the pointer without drifting during live recording; the anchored `Display` dropdown immediately adjusts per-channel visibility, curve shading (enabled and persisted by default), fill opacity (0–100%), color, line thickness, and vertical offset (`Y offset`) without altering stored samples.
 
