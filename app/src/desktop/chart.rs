@@ -133,7 +133,6 @@ pub(super) struct Chart {
     last_wheel: Option<Instant>,
     last_stats: Option<Instant>,
     frame_requested: Rc<Cell<bool>>,
-    last_drag_frame: Option<Instant>,
     pub cursor: Option<usize>,
     pub(super) pointer: Option<Point<Pixels>>,
     pub summary: Option<(Range<usize>, Summary<4>)>,
@@ -288,6 +287,10 @@ impl Chart {
             lines: lines.clone(),
         });
         lines
+    }
+
+    pub(super) fn is_dragging(&self) -> bool {
+        self.dragging.is_some_and(Gesture::is_active)
     }
 
     fn begin_navigation(&mut self, data: &Recording) {
@@ -517,7 +520,7 @@ impl Desktop {
     pub(super) fn pointer_moved(
         &mut self,
         event: &MouseMoveEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.panel.is_some() || self.menu.is_some() {
@@ -641,28 +644,18 @@ impl Desktop {
                 }
             }
         }
-        if active_drag {
-            self.prepare_gesture_frame(window, cx);
-        } else {
-            cx.notify();
-        }
+        let _ = active_drag;
+        // Pure VSync-driven rendering during continuous mouse drag and hover:
+        // never run synchronous unpresented `window.draw(cx)` inside `WM_MOUSEMOVE`,
+        // which starves Win32 `WM_PAINT` (`SwapChain::Present`) on 125-1000 Hz
+        // mice and 200% HiDPI canvases.
+        cx.notify();
     }
 
-    // Coalesce gesture changes within a dispatch, then let GPUI present the latest scene.
-    // Throttle high-polling mice separately so a wheel tick never has to wait for
-    // a previous frame's presentation callback. notify also covers the last move.
+    // Coalesce discrete wheel changes within a dispatch, then let GPUI present
+    // the latest scene without stalling on high-rate scroll bursts.
     fn prepare_gesture_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
         cx.notify();
-        if self.chart.dragging.is_some_and(Gesture::is_active) {
-            if self
-                .chart
-                .last_drag_frame
-                .is_some_and(|time| time.elapsed() < Duration::from_millis(4))
-            {
-                return;
-            }
-            self.chart.last_drag_frame = Some(Instant::now());
-        }
         let pending = self.chart.frame_requested.clone();
         if pending.replace(true) {
             return;
@@ -675,7 +668,6 @@ impl Desktop {
 
     fn finish_gesture(&mut self, cx: &mut Context<Self>) {
         if let Some(gesture) = self.chart.dragging.take() {
-            self.chart.last_drag_frame = None;
             if !gesture.is_active() {
                 return;
             }
@@ -689,7 +681,11 @@ impl Desktop {
             }
             self.chart.last_stats = None;
             self.update_range_stats(cx);
-            cx.notify();
+            if self.feed.dirty.load(Ordering::Acquire) {
+                self.sync_snapshot(true, cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 

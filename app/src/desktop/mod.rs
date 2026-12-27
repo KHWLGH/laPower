@@ -90,6 +90,8 @@ struct Desktop {
     saved: Arc<preferences::Saved>,
     save_id: u64,
     skin: Skin,
+    skin_key: Option<SkinKey>,
+    sidebar_view: Entity<monitor::SidebarView>,
     default_mono: SharedString,
     size: Size<f32>,
     focus: FocusHandle,
@@ -191,6 +193,7 @@ impl Desktop {
         })
         .detach();
 
+        let sidebar_view = cx.new(|_| monitor::SidebarView::default());
         let mut result = Self {
             backend,
             feed,
@@ -213,6 +216,8 @@ impl Desktop {
             saved: Default::default(),
             save_id: 0,
             skin: Skin::new(&prefs, window),
+            skin_key: Skin::cache_key(&prefs, window, false),
+            sidebar_view,
             default_mono: default_mono(window),
             size: size(1280., 800.),
             page: Page::from_saved(prefs.text("activeView")),
@@ -321,7 +326,7 @@ impl Desktop {
         }
         let interval = Duration::from_millis(if !self.visible {
             250
-        } else if self.page == Page::Monitor {
+        } else if self.page == Page::Monitor && !self.chart.is_dragging() {
             16
         } else {
             80
@@ -476,12 +481,20 @@ impl Render for Desktop {
                 .unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
-        let mut s = Skin::new(&self.prefs, window);
-        if self.settings.background.is_some() {
-            s = s.with_wallpaper();
-        }
+        let wallpaper = self.settings.background.is_some();
+        let next_skin_key = Skin::cache_key(&self.prefs, window, wallpaper);
+        let s = if next_skin_key.is_some() && next_skin_key == self.skin_key {
+            self.skin
+        } else {
+            let mut s = Skin::new(&self.prefs, window);
+            if wallpaper {
+                s = s.with_wallpaper();
+            }
+            self.skin = s;
+            self.skin_key = next_skin_key;
+            s
+        };
         shell::sync_tip_theme(s, cx);
-        self.skin = s;
         let viewport = window.viewport_size();
         self.size = size(
             f32::from(viewport.width) / s.scale,

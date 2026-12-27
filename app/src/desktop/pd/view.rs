@@ -489,10 +489,7 @@ impl Desktop {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.pd.autoscroll = !auto;
                             if !auto && !this.pd.visible.is_empty() {
-                                this.pd.scroll.scroll_to_item(
-                                    this.pd.visible.len() - 1,
-                                    ScrollStrategy::Bottom,
-                                );
+                                this.pd.scroll.scroll_to_end();
                             }
                             cx.notify();
                         })),
@@ -526,9 +523,7 @@ impl Desktop {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pd.autoscroll = !auto;
                         if !auto && !this.pd.visible.is_empty() {
-                            this.pd
-                                .scroll
-                                .scroll_to_item(this.pd.visible.len() - 1, ScrollStrategy::Bottom);
+                            this.pd.scroll.scroll_to_end();
                         }
                         cx.notify();
                     })),
@@ -711,40 +706,30 @@ impl Desktop {
         )
     }
 
+    fn pd_col_widths(&self) -> [f32; 9] {
+        let wall = self.prefs.flag("useSystemTime");
+        [
+            44.,
+            if wall { 188. } else { 96. },
+            56.,
+            128.,
+            30.,
+            136.,
+            34.,
+            36.,
+            132.,
+        ]
+    }
+
+    fn pd_min_table_width(&self) -> f32 {
+        let fixed: f32 = self.pd_col_widths().into_iter().sum();
+        fixed + 16. + 220.
+    }
+
     fn pd_columns(&self, entry: Option<(usize, &PdEvent)>) -> Div {
         let s = self.skin;
         let wall = self.prefs.flag("useSystemTime");
-        let width = if self.side_pd() {
-            self.size.width * self.pd.split
-        } else {
-            self.size.width
-        };
-        let compact = width < 1000.;
-        let widths = if compact {
-            [
-                44.,
-                if wall { 102. } else { 88. },
-                52.,
-                114.,
-                28.,
-                88.,
-                30.,
-                34.,
-                122.,
-            ]
-        } else {
-            [
-                52.,
-                if wall { 164. } else { 104. },
-                64.,
-                156.,
-                32.,
-                98.,
-                36.,
-                40.,
-                148.,
-            ]
-        };
+        let widths = self.pd_col_widths();
         let columns = match entry {
             None => [
                 "#".into(),
@@ -763,12 +748,7 @@ impl Desktop {
                     .t
                     .saturating_sub(self.pd.log.origin.unwrap_or_default());
                 let time = if wall {
-                    let full = system_time(event.t as f64);
-                    if compact {
-                        full.split(' ').next_back().unwrap_or_default().into()
-                    } else {
-                        full
-                    }
+                    system_time(event.t as f64)
                 } else {
                     format!(
                         "{}:{:02}:{:02}.{:03}",
@@ -801,27 +781,29 @@ impl Desktop {
         };
         let mono = self.mono();
         let is_header = entry.is_none();
-        let mut line = row().size_full().px(s.p(8.)).text_size(s.p(if is_header {
-            11.
-        } else if compact {
-            11.5
-        } else {
-            12.
-        }));
+        let mut line = row()
+            .w_full()
+            .min_w_0()
+            .px(s.p(8.))
+            .when(is_header, |b| b.h_full().text_size(s.p(11.)))
+            .when(!is_header, |b| b.py(s.p(3.)).text_size(s.p(12.)));
         for (i, column) in columns.into_iter().enumerate() {
-            // The decoded header and bus readings remain in the detail pane.
-            if (width < 730. && i == 8)
-                || (width < 610. && matches!(i, 4 | 6 | 7))
-                || (width < 530. && i == 2)
-            {
-                continue;
-            }
-            let mut cell = div().px(s.p(4.)).truncate();
-            if i < widths.len() {
-                cell = cell.w(s.p(widths[i])).flex_none();
+            let cell = if i < widths.len() {
+                let base = div().px(s.p(4.)).w(s.p(widths[i])).flex_none();
+                if i == 5 && !is_header {
+                    base.whitespace_nowrap()
+                } else {
+                    base.truncate()
+                }
+            } else if is_header {
+                div().px(s.p(4.)).flex_1().min_w(s.p(140.)).truncate()
             } else {
-                cell = cell.flex_1().min_w_0();
-            }
+                div()
+                    .px(s.p(4.))
+                    .flex_1()
+                    .min_w(s.p(140.))
+                    .line_height(s.p(16.))
+            };
             if is_header {
                 line = line.child(cell.child(column));
                 continue;
@@ -863,7 +845,7 @@ impl Desktop {
                                 .text_size(s.p(11.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(color)
-                                .truncate(),
+                                .whitespace_nowrap(),
                         ),
                     );
                 }
@@ -901,20 +883,31 @@ impl Desktop {
         let selected = self.pd.selected == Some(index);
         let base = row()
             .id(("pd-row", index))
-            .h(s.p(if self.size.height < 480. { 24. } else { 26. }))
+            .min_h(s.p(if self.size.height < 480. { 24. } else { 26. }))
             .w_full()
             .border_b_1()
-            .border_color(s.grid);
+            .border_color(s.grid)
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                scroll::shift_scroll_x(&this.pd.h_scroll, event, window, cx);
+            }));
         if event.divider {
-            return base.bg(s.chrome).justify_center().child(
-                self.num(format!(
-                    "{}   {}",
-                    system_time(event.t as f64),
-                    self.t("pdDisconnected")
-                ))
-                .text_size(s.p(11.))
-                .text_color(s.muted),
-            );
+            return base
+                .h(s.p(24.))
+                .bg(s.chrome)
+                .px(s.p(12.))
+                .gap(s.p(10.))
+                .child(div().flex_none().w(s.p(28.)).h(px(1.)).bg(s.line))
+                .child(
+                    self.num(format!(
+                        "{}   {}",
+                        system_time(event.t as f64),
+                        self.t("pdDisconnected")
+                    ))
+                    .flex_none()
+                    .text_size(s.p(11.))
+                    .text_color(s.muted),
+                )
+                .child(div().flex_1().h(px(1.)).bg(s.line));
         }
         base.cursor_pointer()
             .bg(if selected { s.tint } else { s.panel })
@@ -1059,10 +1052,16 @@ impl Desktop {
             || !objects.is_empty();
         let mut stack = col()
             .flex_none()
+            .min_w_full()
+            .min_h_full()
             .items_start()
             .gap(s.p(10.))
             .px(s.p(12.))
-            .py(s.p(10.));
+            .pt(s.p(10.))
+            .pb(s.p(16.))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                scroll::shift_scroll_x(&this.pd.detail_scroll, event, window, cx);
+            }));
         if has_tables {
             if !words.is_empty() {
                 stack = stack.child(kv_table("pd-hex", 0, &words, TableTone::Cyan, s, &mono));
@@ -1168,6 +1167,7 @@ impl Desktop {
         }
         let body = col()
             .id(("pd-detail", index))
+            .items_start()
             .overflow_scroll()
             .track_scroll(&self.pd.detail_scroll)
             .flex_1()
@@ -1183,7 +1183,8 @@ impl Desktop {
                 .min_h_0()
                 .min_w_0()
                 .child(body)
-                .child(s.scrollbar(&self.pd.detail_scroll, cx)),
+                .child(s.scrollbar(&self.pd.detail_scroll, cx))
+                .child(s.h_scrollbar(&self.pd.detail_scroll, cx)),
         )
     }
 
@@ -1213,6 +1214,31 @@ impl Desktop {
         let s = self.skin;
         let side = self.side_pd();
         let tall = side || (self.size.height - 120.) * self.pd.split > 130.;
+        let layout_key = (
+            self.prefs.flag("useSystemTime"),
+            (self.skin.scale * 100.).round() as i32,
+        );
+        if self.pd.layout_key != layout_key {
+            self.pd.layout_key = layout_key;
+            if self.pd.scroll.item_count() > 0 {
+                self.pd.scroll.remeasure();
+            }
+        }
+        let min_table_w = self.pd_min_table_width();
+        let header = div()
+            .id("pd-head")
+            .h(s.p(26.))
+            .w_full()
+            .flex_none()
+            .border_b_1()
+            .border_color(s.line)
+            .bg(s.panel)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(s.muted)
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                scroll::shift_scroll_x(&this.pd.h_scroll, event, window, cx);
+            }))
+            .child(self.pd_columns(None));
         let mut list = s
             .dock_panel()
             .relative()
@@ -1220,20 +1246,23 @@ impl Desktop {
             .min_h_0()
             .min_w_0()
             .when(side, |b| b.h_full().w(relative(self.pd.split)))
-            .when(!side, |b| b.w_full().h(relative(self.pd.split)))
-            .child(
-                div()
-                    .h(s.p(26.))
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(s.line)
-                    .bg(s.panel)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(s.muted)
-                    .child(self.pd_columns(None)),
-            );
+            .when(!side, |b| b.w_full().h(relative(self.pd.split)));
         list = if self.pd.visible.is_empty() {
             list.child(
+                div()
+                    .id("pd-hscroll-empty")
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .flex_none()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&self.pd.h_scroll)
+                    .child(div().w_full().min_w(s.p(min_table_w)).child(header)),
+            )
+            .child(
                 col()
                     .flex_1()
                     .justify_center()
@@ -1262,6 +1291,13 @@ impl Desktop {
                     }),
             )
         } else {
+            let view = cx.entity().clone();
+            let messages = gpui::list(self.pd.scroll.clone(), move |i, _, cx| {
+                view.update(cx, |this, cx| this.pd_row(i, cx).into_any_element())
+            })
+            .w_full()
+            .flex_1()
+            .min_h_0();
             list.child(
                 div()
                     .relative()
@@ -1269,19 +1305,34 @@ impl Desktop {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .min_w_0()
                     .child(
-                        uniform_list(
-                            "messages",
-                            self.pd.visible.len(),
-                            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                                range.map(|i| this.pd_row(i, cx)).collect()
-                            }),
-                        )
-                        .track_scroll(&self.pd.scroll)
-                        .flex_1()
-                        .min_h_0(),
+                        div()
+                            .id("pd-hscroll")
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis()
+                            .track_scroll(&self.pd.h_scroll)
+                            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                                scroll::shift_scroll_x(&this.pd.h_scroll, event, window, cx);
+                            }))
+                            .child(
+                                col()
+                                    .w_full()
+                                    .min_w(s.p(min_table_w))
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(header)
+                                    .child(messages),
+                            ),
                     )
-                    .child(s.scrollbar(&self.pd.scroll.0.borrow().base_handle, cx)),
+                    .child(s.list_scrollbar(&self.pd.scroll, cx))
+                    .child(s.h_scrollbar(&self.pd.h_scroll, cx)),
             )
         };
         let hit = s.p(if self.size.height < 480. { 6. } else { 12. });

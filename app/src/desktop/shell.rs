@@ -492,6 +492,7 @@ impl Desktop {
                 (WindowControlArea::Close, "dismiss", "windowClose"),
             ] {
                 let close = key == "windowClose";
+                let hover_fg = if close { s.on_accent } else { s.ink };
                 bar = bar.child(
                     row()
                         .id(key)
@@ -510,29 +511,17 @@ impl Desktop {
                             }))
                         })
                         .when(!cfg!(windows), |b| b.tooltip(tip(self.t(key))))
-                        .text_color(s.muted)
-                        .hover(move |b| {
-                            if close {
-                                b.bg(s.danger).text_color(s.on_accent)
-                            } else {
-                                b.bg(s.hover).text_color(s.ink)
-                            }
-                        })
+                        .hover(move |b| if close { b.bg(s.danger) } else { b.bg(s.hover) })
                         .active(move |b| {
                             if close {
-                                b.bg(s.danger.opacity(0.86)).text_color(s.on_accent)
+                                b.bg(s.danger.opacity(0.86))
                             } else {
-                                b.bg(s.hover).text_color(s.ink)
+                                b.bg(s.hover)
                             }
                         })
                         .child(
-                            svg()
-                                .path(icon)
-                                .flex_none()
-                                .size(s.p(14.))
-                                .group_hover(key, move |b| {
-                                    b.text_color(if close { s.on_accent } else { s.ink })
-                                }),
+                            s.icon(icon, 14.)
+                                .group_hover(key, move |b| b.text_color(hover_fg)),
                         ),
                 );
             }

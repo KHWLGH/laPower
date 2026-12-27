@@ -7,16 +7,18 @@ use super::{Projection, Recording, Vertex, CHANNELS};
 use rayon::prelude::*;
 use std::sync::{mpsc, Arc, LazyLock};
 
-const STRIPS: usize = 4;
-// Keep frame work bounded even on many-core desktops. A system unable to
-// create workers can still render the same pixels on the calling thread.
+const MAX_STRIPS: usize = 6;
+// Scale parallel strip workers up to 6 cores so 200% HiDPI canvases and
+// multi-million-point projections saturate P-cores without spilling straggler
+// strips onto slower E-cores or thrashing page-fault locks. A system unable to
+// create workers still renders the exact same pixels on the calling thread.
 static WORKERS: LazyLock<Option<rayon::ThreadPool>> = LazyLock::new(|| {
     let available = std::thread::available_parallelism().map_or(1, usize::from);
     if available < 2 {
         return None;
     }
     rayon::ThreadPoolBuilder::new()
-        .num_threads(available.min(STRIPS))
+        .num_threads(available.min(MAX_STRIPS))
         .thread_name(|i| format!("lapower-plot-{i}"))
         .build()
         .ok()
@@ -44,7 +46,7 @@ pub struct Plot {
 
 #[derive(Default)]
 pub struct Painter {
-    strips: [Strip; STRIPS],
+    strips: [Strip; MAX_STRIPS],
     #[cfg(feature = "bench-window")]
     pub raster_time: std::time::Duration,
 }
@@ -291,7 +293,7 @@ impl Layer<'_> {
         let mut baseline = [0usize; 4];
         let mut min_y = height;
         let mut max_y = 0usize;
-        let mut has_fill = false;
+        let mut touched_mask = 0u8;
         let scale_x = self.plot.width as f64 / (self.plot.end - self.plot.start);
         for (i, trace) in self.plot.traces[..4].iter().enumerate() {
             let line = &projection.lines[i];
@@ -337,25 +339,34 @@ impl Layer<'_> {
                 if touched {
                     min_y = min_y.min(zero);
                     max_y = max_y.max(zero);
-                    has_fill = true;
+                    touched_mask |= bit;
                 }
             }
         }
-        if !has_fill || min_y >= max_y {
+        if touched_mask == 0 || min_y >= max_y {
             return;
         }
 
-        // Single vertical prefix XOR composites all four zero-line shaded areas
-        // in one pass. Only rows within min_y..max_y are scanned, and non-zero
-        // crossing words are cleared in place so the buffer stays clean across
-        // frames with zero per-frame memset.
+        // Single vertical prefix XOR composites only the channels that actually
+        // wrote crossings in this strip. Pruning inactive channels avoids
+        // redundant 64-bit `over()` divisions per row (e.g. 0 `over()` calls on
+        // the 1-channel overview strip, 3 instead of 15 with 3 active channels).
         let scan_end = max_y.min(height);
         active.resize(width, 0);
         active.fill(0);
+        let mut active_channels = [(0usize, 0usize, [0u8; 4], 0.0f32); 4];
+        let mut active_count = 0usize;
+        for (i, trace) in self.plot.traces[..4].iter().enumerate() {
+            if touched_mask & (1u8 << i) != 0 {
+                active_channels[active_count] =
+                    (i, 1usize << i, trace.color, f32::from(trace.fill));
+                active_count += 1;
+            }
+        }
+        let active_channels = &active_channels[..active_count];
         let mut palette = [[0; 4]; 16];
-        let mut previous = [0; 4];
+        let mut previous = [0u8; 4];
         let fade_scale = 1.5 / height as f32;
-        let fills: [f32; 4] = std::array::from_fn(|i| f32::from(self.plot.traces[i].fill));
         let groups = width / 8 * 8;
         let rows = &crossings[min_y * width..scan_end * width];
 
@@ -365,21 +376,30 @@ impl Layer<'_> {
             .enumerate()
         {
             let y = min_y + offset;
-            let opacity = std::array::from_fn(|i| {
-                let fill = fills[i];
-                if fill == 0. {
-                    0
-                } else {
-                    let fade = (baseline[i].abs_diff(y) as f32 * fade_scale).min(1.);
-                    (fill * (fade + (1. - fade) * fill / 255.)).round() as u8
-                }
-            });
+            let mut opacity = [0u8; 4];
+            for (slot, &(ch, _, _, fill)) in active_channels.iter().enumerate() {
+                let fade = (baseline[ch].abs_diff(y) as f32 * fade_scale).min(1.);
+                opacity[slot] = (fill * (fade + (1. - fade) * fill / 255.)).round() as u8;
+            }
             if opacity != previous {
-                for (i, alpha) in opacity.into_iter().enumerate() {
-                    let bit = 1 << i;
-                    for mask in 0..bit {
-                        palette[mask | bit] = over(palette[mask], self.plot.traces[i].color, alpha);
+                let mut built = [0usize; 16];
+                let mut built_len = 1usize;
+                for (slot, &(_, bit, color, _)) in active_channels.iter().enumerate() {
+                    let alpha = opacity[slot];
+                    // Mask 0 is always transparent: write directly without `over()`.
+                    palette[bit] = if alpha == 0 {
+                        [0; 4]
+                    } else {
+                        [color[0], color[1], color[2], alpha]
+                    };
+                    built[built_len] = bit;
+                    for &mask in &built[1..built_len] {
+                        palette[mask | bit] = over(palette[mask], color, alpha);
                     }
+                    for j in 1..built_len {
+                        built[built_len + j] = built[j] | bit;
+                    }
+                    built_len *= 2;
                 }
                 previous = opacity;
             }
@@ -514,8 +534,9 @@ impl Painter {
             }
         }
         if let Some(pool) = pool {
+            let strip_count = layers.len();
             pool.install(|| {
-                self.strips
+                self.strips[..strip_count]
                     .par_iter_mut()
                     .zip(layers)
                     .for_each(|(strip, layer)| strip.render(data, layer))

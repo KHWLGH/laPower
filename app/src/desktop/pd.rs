@@ -174,11 +174,13 @@ pub(super) struct Analysis {
     frozen: Option<(usize, usize)>,
     projected: usize,
     visible: Vec<usize>,
+    layout_key: (bool, i32),
     revision: u64,
     selected: Option<usize>,
     detail: Option<Value>,
     split: f32,
-    scroll: UniformListScrollHandle,
+    scroll: ListState,
+    h_scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
 }
 
@@ -198,11 +200,13 @@ impl Default for Analysis {
             frozen: None,
             projected: 0,
             visible: Vec::new(),
+            layout_key: (false, 100),
             revision: 0,
             selected: None,
             detail: None,
             split: 0.55,
-            scroll: Default::default(),
+            scroll: ListState::new(0, ListAlignment::Top, px(200.)),
+            h_scroll: Default::default(),
             detail_scroll: Default::default(),
         }
     }
@@ -268,9 +272,16 @@ impl Analysis {
             }
         }
         self.projected = len;
-        if self.autoscroll && self.visible.len() > prev {
-            self.scroll
-                .scroll_to_item(self.visible.len() - 1, ScrollStrategy::Bottom);
+        let next = self.visible.len();
+        if next != prev {
+            if prev == 0 {
+                self.scroll.reset_with_uniform_height(next, px(26.));
+            } else {
+                self.scroll.splice(prev..prev, next - prev);
+            }
+            if self.autoscroll {
+                self.scroll.scroll_to_end();
+            }
         }
     }
 
@@ -280,6 +291,8 @@ impl Analysis {
         self.detail = None;
         self.projected = 0;
         self.visible.clear();
+        self.scroll.reset(0);
+        self.h_scroll.set_offset(Point::default());
         self.frozen = self.frozen.map(|_| (log.len, log.count));
         self.horizon = log.last_seq;
         self.fetching = false;
@@ -394,6 +407,7 @@ impl Desktop {
         let end = self.pd.frozen.map_or(self.pd.log.len, |(row, _)| row);
         if end < 8192 {
             self.pd.visible.clear();
+            self.pd.scroll.reset(0);
             self.pd.projected = 0;
             self.pd.update_projection();
             cx.notify();
@@ -415,12 +429,13 @@ impl Desktop {
                     return;
                 }
                 this.pd.visible = visible;
+                this.pd
+                    .scroll
+                    .reset_with_uniform_height(this.pd.visible.len(), px(26.));
                 this.pd.projected = end;
                 this.pd.update_projection();
                 if this.pd.autoscroll && !this.pd.visible.is_empty() {
-                    this.pd
-                        .scroll
-                        .scroll_to_item(this.pd.visible.len() - 1, ScrollStrategy::Bottom);
+                    this.pd.scroll.scroll_to_end();
                 }
                 cx.notify();
             },

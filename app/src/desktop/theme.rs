@@ -160,7 +160,41 @@ pub(super) struct Skin {
     pub colors: [Hsla; 8],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SkinKey {
+    dark: bool,
+    scale_bits: u32,
+    wallpaper: bool,
+}
+
 impl Skin {
+    /// Returns a fast cache key when default channel colors are active; returns
+    /// `None` when custom `channelColors` overrides are present so edits apply immediately.
+    pub fn cache_key(prefs: &Preferences, window: &Window, wallpaper: bool) -> Option<SkinKey> {
+        if prefs
+            .values
+            .get("channelColors")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|map| !map.is_empty())
+        {
+            return None;
+        }
+        let dark = match prefs.text("theme") {
+            "dark" => true,
+            "light" => false,
+            _ => matches!(
+                window.appearance(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        };
+        let scale = (prefs.number("uiScalePercent") as f32 * 0.01).clamp(0.5, 2.);
+        Some(SkinKey {
+            dark,
+            scale_bits: scale.to_bits(),
+            wallpaper,
+        })
+    }
+
     pub fn new(prefs: &Preferences, window: &Window) -> Self {
         let dark = match prefs.text("theme") {
             "dark" => true,

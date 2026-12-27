@@ -2,10 +2,488 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // For original project contributions; see COPYRIGHT.
 use super::*;
-use crate::recording::Stats;
+use crate::recording::Summary;
 use chart::Sparkline;
 use menu::OptionRow;
 use shell::{duration, time_label, tip};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SidebarKey {
+    locale: &'static str,
+    dark: bool,
+    scale_bits: u32,
+    wallpaper: bool,
+    colors: [[u32; 4]; 8],
+    width_bits: u32,
+    height_bits: u32,
+    live_bits: [u64; 8],
+    stats_bits: [(usize, u64, u64, u64); 4],
+    energy_bits: (u64, u64),
+    sparks_ptr: usize,
+    signed_current: bool,
+    temp_on: bool,
+    scroll_bits: (u32, u32),
+}
+
+impl SidebarKey {
+    fn of(
+        view: &Desktop,
+        width: f32,
+        live: Values,
+        stats: Summary<4>,
+        sparks: &Arc<[Sparkline; 4]>,
+    ) -> Self {
+        let s = view.skin;
+        let scroll_off = view.chart.readings_scroll.offset();
+        Self {
+            locale: view.prefs.locale,
+            dark: s.dark,
+            scale_bits: s.scale.to_bits(),
+            wallpaper: view.settings.background.is_some(),
+            colors: s
+                .colors
+                .map(|c| [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]),
+            width_bits: width.to_bits(),
+            height_bits: view.size.height.to_bits(),
+            live_bits: live.map(f64::to_bits),
+            stats_bits: stats.signals.map(|st| {
+                (
+                    st.count,
+                    st.min.to_bits(),
+                    st.max.to_bits(),
+                    st.sum.to_bits(),
+                )
+            }),
+            energy_bits: (stats.energy.wh.to_bits(), stats.energy.mah.to_bits()),
+            sparks_ptr: Arc::as_ptr(sparks) as usize,
+            signed_current: view.prefs.flag("signedCurrent"),
+            temp_on: view.connection.temp_on,
+            scroll_bits: (
+                f32::from(scroll_off.x).to_bits(),
+                f32::from(scroll_off.y).to_bits(),
+            ),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SidebarLabels {
+    channels: [SharedString; 8],
+    min: SharedString,
+    avg: SharedString,
+    max: SharedString,
+    min_temp: SharedString,
+    max_temp: SharedString,
+    connected: SharedString,
+    disconnected: SharedString,
+    forward: SharedString,
+    reverse: SharedString,
+    energy: SharedString,
+    capacity: SharedString,
+    signals: SharedString,
+}
+
+impl SidebarLabels {
+    fn load(prefs: &Preferences) -> Self {
+        Self {
+            channels: LABELS.map(|key| prefs.t(key).into()),
+            min: prefs.t("minimum").into(),
+            avg: prefs.t("average").into(),
+            max: prefs.t("maximum").into(),
+            min_temp: prefs.t("minimumTemperature").into(),
+            max_temp: prefs.t("maximumTemperature").into(),
+            connected: prefs.t("connected").into(),
+            disconnected: prefs.t("disconnected").into(),
+            forward: prefs.t("forwardCurrent").into(),
+            reverse: prefs.t("reverseCurrent").into(),
+            energy: prefs.t("energy").into(),
+            capacity: prefs.t("capacity").into(),
+            signals: prefs.t("signals").into(),
+        }
+    }
+}
+
+struct SidebarState {
+    skin: Skin,
+    mono: SharedString,
+    locale: &'static str,
+    width: f32,
+    window_height: f32,
+    live: Values,
+    stats: Summary<4>,
+    sparks: Arc<[Sparkline; 4]>,
+    signed_current: bool,
+    temp_on: bool,
+    scroll: ScrollHandle,
+}
+
+#[derive(Default)]
+pub(super) struct SidebarView {
+    key: Option<SidebarKey>,
+    state: Option<SidebarState>,
+    labels_locale: Option<&'static str>,
+    labels: SidebarLabels,
+}
+
+impl SidebarView {
+    fn matches(&self, key: &SidebarKey, mono: &SharedString) -> bool {
+        self.key.as_ref() == Some(key)
+            && self.state.as_ref().is_some_and(|state| state.mono == *mono)
+    }
+
+    fn update(&mut self, key: SidebarKey, state: SidebarState, prefs: &Preferences) {
+        if self.labels_locale != Some(state.locale) {
+            self.labels = SidebarLabels::load(prefs);
+            self.labels_locale = Some(state.locale);
+        }
+        self.key = Some(key);
+        self.state = Some(state);
+    }
+
+    fn num(mono: &SharedString, text: impl Into<SharedString>) -> Div {
+        div()
+            .font_family(mono.clone())
+            .font_features(tabular_features())
+            .child(text.into())
+    }
+
+    fn reading(state: &SidebarState, labels: &SidebarLabels, i: usize, height: f32) -> Div {
+        let s = state.skin;
+        let live = state.live[i];
+        let stats = state.stats.signals[i];
+        let spark = state.sparks[i];
+        let width = state.width;
+        let accent = s.colors[i];
+        let digits = if i == 3 { 1 } else { 4 };
+        let signed = i == 1 && state.signed_current && live.is_finite();
+        let stat_labels = if state.locale != "ja" && i == 3 {
+            [&labels.min_temp, &labels.avg, &labels.max_temp]
+        } else {
+            [&labels.min, &labels.avg, &labels.max]
+        };
+        let compact = width < 224.;
+        let short = height < 108.;
+        let inline = height < 92.;
+
+        // Calibrated precision range bar: uses 25% headroom on positive signals
+        // so live readings move dynamically instead of pegging at 100%, with an
+        // average tick mark showing live vs session mean at a glance.
+        let (level, avg_pos) = if stats.count > 0 && live.is_finite() {
+            let mean = stats.mean();
+            if stats.min < 0. {
+                let span = (stats.max - stats.min).max(1e-6);
+                (
+                    ((live - stats.min) / span).clamp(0., 1.) as f32,
+                    Some(((mean - stats.min) / span).clamp(0., 1.) as f32),
+                )
+            } else {
+                let cap = (stats.max.max(live) * 1.25).max(1e-6);
+                (
+                    (live / cap).clamp(0., 1.) as f32,
+                    Some((mean / cap).clamp(0., 1.) as f32),
+                )
+            }
+        } else {
+            (0., None)
+        };
+
+        let title = row()
+            .gap(s.p(6.))
+            .min_w_0()
+            .child(s.dot(accent))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(s.p(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(s.muted)
+                    .child(labels.channels[i].clone()),
+            )
+            .child(spacer())
+            .when(i == 3, |b| {
+                let on = state.temp_on;
+                b.child(s.dot(if on { s.live } else { s.faint }))
+                    .when(!compact && !inline, |b| {
+                        b.child(div().text_size(s.p(11.)).text_color(s.faint).child(if on {
+                            labels.connected.clone()
+                        } else {
+                            labels.disconnected.clone()
+                        }))
+                    })
+            })
+            .when(signed, |b| {
+                b.child(
+                    s.icon(
+                        if live < 0. {
+                            "arrow-left"
+                        } else {
+                            "arrow-right"
+                        },
+                        13.,
+                    )
+                    .text_color(accent),
+                )
+                .when(!compact && !inline, |b| {
+                    b.child(
+                        div()
+                            .text_size(s.p(11.))
+                            .text_color(s.faint)
+                            .child(if live < 0. {
+                                labels.reverse.clone()
+                            } else {
+                                labels.forward.clone()
+                            }),
+                    )
+                })
+            });
+
+        let number = value(live, digits);
+        let available = if inline {
+            width - if compact { 92. } else { 118. }
+        } else {
+            width - 52.
+        };
+        let font_size =
+            (available / (number.chars().count().max(1) as f32 * 0.62)).min(if inline {
+                19.
+            } else if short {
+                23.
+            } else {
+                26.
+            });
+        let unit_size: f32 = if inline { 12. } else { 14. };
+        let unit_lift = ((font_size - unit_size) * 0.16).max(0.);
+        let reading = div()
+            .flex()
+            .items_end()
+            .flex_none()
+            .gap(s.p(4.))
+            .child(
+                Self::num(&state.mono, number)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(s.p(font_size))
+                    .line_height(s.p(font_size * 1.05))
+                    .text_color(if live.is_finite() { s.ink } else { s.faint }),
+            )
+            .child(
+                div()
+                    .pb(s.p(unit_lift))
+                    .text_size(s.p(unit_size))
+                    .line_height(s.p(unit_size * 1.05))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(accent)
+                    .child(UNITS[i]),
+            );
+
+        // Sleek calibrated precision level bar with average tick marker.
+        let meter = div()
+            .relative()
+            .h(s.p(3.))
+            .w_full()
+            .flex_none()
+            .rounded_full()
+            .bg(s.bg)
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(level))
+                    .rounded_full()
+                    .bg(accent.opacity(if s.dark { 0.85 } else { 0.80 })),
+            )
+            .when_some(avg_pos, |b, pos| {
+                b.child(
+                    div()
+                        .absolute()
+                        .left(relative(pos))
+                        .top(s.p(-1.5))
+                        .w(px(1.5))
+                        .h(s.p(6.))
+                        .rounded_full()
+                        .bg(s.ink.opacity(0.55)),
+                )
+            });
+
+        let stat_size = if compact { 10. } else { 10.5 };
+        let mut strip = row()
+            .w_full()
+            .justify_between()
+            .gap(s.p(4.))
+            .text_size(s.p(stat_size));
+        for (n, stat_val) in [stats.min, stats.mean(), stats.max].into_iter().enumerate() {
+            strip = strip.child(
+                row()
+                    .flex_none()
+                    .gap(s.p(3.))
+                    .child(div().text_color(s.faint).child(stat_labels[n].clone()))
+                    .child(
+                        Self::num(&state.mono, value(stat_val, digits.min(3)))
+                            .text_color(if stats.count > 0 { s.muted } else { s.faint }),
+                    ),
+            );
+        }
+
+        let show_spark = !inline && height >= 96.;
+        let spark_h = if height >= 128. {
+            24.
+        } else if height >= 112. {
+            19.
+        } else {
+            14.
+        };
+
+        // Crisp neutral framed card with zero GPU shadow overdraw.
+        let card = col()
+            .bg(s.panel)
+            .border_1()
+            .border_color(s.line)
+            .rounded(s.p(7.))
+            .overflow_hidden()
+            .flex_none()
+            .h(s.p(height))
+            .justify_between()
+            .px(s.p(if compact { 10. } else { 12. }))
+            .py(s.p(if short { 6. } else { 8. }));
+        let card = if inline {
+            card.child(title.child(reading))
+        } else {
+            card.child(title).child(reading)
+        };
+        card.when(show_spark, |b| {
+            b.child(
+                div()
+                    .w_full()
+                    .h(s.p(spark_h))
+                    .flex_none()
+                    .child(paint_sparkline(spark, accent, s.line, s.dark, s.scale)),
+            )
+        })
+        .child(meter)
+        .child(strip)
+    }
+}
+
+impl Render for SidebarView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let Some(state) = &self.state else {
+            return col().id("readings").size_full();
+        };
+        let s = state.skin;
+        let compact = state.window_height < 735.;
+        let narrow = state.width < 224.;
+        let gap = if compact { 6. } else { 8. };
+        let bottom_h = if compact { 118. } else { 132. };
+        let height = ((state.window_height - 134. - 4. * gap - bottom_h) / 4.).clamp(71., 158.);
+
+        let mut side = col()
+            .id("readings")
+            .size_full()
+            .gap(s.p(gap))
+            .overflow_y_scroll()
+            .track_scroll(&state.scroll)
+            .children((0..4).map(|i| Self::reading(state, &self.labels, i, height)));
+
+        // Bottom Energy / Capacity / Signals card (no duplicate Duration row, no shadows).
+        let mut energy = col()
+            .bg(s.panel)
+            .border_1()
+            .border_color(s.line)
+            .rounded(s.p(7.))
+            .overflow_hidden()
+            .gap(s.p(4.))
+            .px(s.p(if narrow { 10. } else { 12. }))
+            .py(s.p(if compact { 7. } else { 10. }))
+            .flex_none();
+        for (title, reading, unit) in [
+            (
+                self.labels.energy.clone(),
+                value(state.stats.energy.wh, 4),
+                "Wh",
+            ),
+            (
+                self.labels.capacity.clone(),
+                value(state.stats.energy.mah, 2),
+                "mAh",
+            ),
+        ] {
+            let val_size: f32 = if compact || narrow { 14. } else { 15.5 };
+            let unit_size: f32 = 11.;
+            let unit_lift = ((val_size - unit_size) * 0.16).max(0.);
+            energy = energy.child(
+                row()
+                    .gap(s.p(6.))
+                    .child(s.label(title).text_size(s.p(11.5)))
+                    .child(spacer())
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(s.p(4.))
+                            .child(
+                                Self::num(&state.mono, reading)
+                                    .text_size(s.p(val_size))
+                                    .line_height(s.p(val_size * 1.1))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(s.ink),
+                            )
+                            .child(
+                                div()
+                                    .w(s.p(28.))
+                                    .pb(s.p(unit_lift))
+                                    .text_size(s.p(unit_size))
+                                    .line_height(s.p(unit_size * 1.1))
+                                    .text_color(s.muted)
+                                    .child(unit),
+                            ),
+                    ),
+            );
+        }
+
+        let mut signals = col()
+            .mt(s.p(if compact { 2. } else { 4. }))
+            .pt(s.p(if compact { 5. } else { 7. }))
+            .border_t_1()
+            .border_color(s.grid)
+            .gap(s.p(if compact { 3. } else { 4. }))
+            .flex_none()
+            .child(
+                s.section_label(self.labels.signals.clone())
+                    .text_color(s.faint),
+            );
+        for pair in [4usize, 6usize] {
+            signals = signals.child(row().gap(s.p(if narrow { 8. } else { 14. })).children(
+                [pair, pair + 1].map(|channel| {
+                    row()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(s.p(4.))
+                        .text_size(s.p(if narrow { 11. } else { 11.5 }))
+                        .child(s.dot(s.colors[channel]))
+                        .child(
+                            div()
+                                .font_family(state.mono.clone())
+                                .text_color(s.muted)
+                                .child(self.labels.channels[channel].clone()),
+                        )
+                        .child(spacer())
+                        .child(
+                            Self::num(&state.mono, value(state.live[channel], 2)).text_color(
+                                if state.live[channel].is_finite() {
+                                    s.ink
+                                } else {
+                                    s.faint
+                                },
+                            ),
+                        )
+                        .child(div().text_size(s.p(10.5)).text_color(s.faint).child("V"))
+                }),
+            ));
+        }
+
+        side = side.child(energy.child(signals));
+        side
+    }
+}
 
 pub(super) const RATES: [(u64, &str); 8] = [
     (1, "rate1000"),
@@ -393,224 +871,6 @@ impl Desktop {
             ))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn reading(
-        &self,
-        i: usize,
-        live: f64,
-        stats: Stats,
-        spark: Sparkline,
-        height: f32,
-        width: f32,
-    ) -> Div {
-        let s = self.skin;
-        let accent = s.colors[i];
-        let digits = if i == 3 { 1 } else { 4 };
-        let signed = i == 1 && self.prefs.flag("signedCurrent") && live.is_finite();
-        let labels = if self.prefs.locale != "ja" && i == 3 {
-            ["minimumTemperature", "average", "maximumTemperature"]
-        } else {
-            ["minimum", "average", "maximum"]
-        };
-        let compact = width < 224.;
-        let short = height < 108.;
-        let inline = height < 92.;
-
-        // Calibrated precision range bar: uses 25% headroom on positive signals
-        // so live readings move dynamically instead of pegging at 100%, with an
-        // average tick mark showing live vs session mean at a glance.
-        let (level, avg_pos) = if stats.count > 0 && live.is_finite() {
-            let mean = stats.mean();
-            if stats.min < 0. {
-                let span = (stats.max - stats.min).max(1e-6);
-                (
-                    ((live - stats.min) / span).clamp(0., 1.) as f32,
-                    Some(((mean - stats.min) / span).clamp(0., 1.) as f32),
-                )
-            } else {
-                let cap = (stats.max.max(live) * 1.25).max(1e-6);
-                (
-                    (live / cap).clamp(0., 1.) as f32,
-                    Some((mean / cap).clamp(0., 1.) as f32),
-                )
-            }
-        } else {
-            (0., None)
-        };
-
-        let title = row()
-            .gap(s.p(6.))
-            .min_w_0()
-            .child(s.dot(accent))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(s.p(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(s.muted)
-                    .child(self.t(LABELS[i])),
-            )
-            .child(spacer())
-            .when(i == 3, |b| {
-                let on = self.connection.temp_on;
-                b.child(s.dot(if on { s.live } else { s.faint }))
-                    .when(!compact && !inline, |b| {
-                        b.child(
-                            div()
-                                .text_size(s.p(11.))
-                                .text_color(s.faint)
-                                .child(self.t(if on { "connected" } else { "disconnected" })),
-                        )
-                    })
-            })
-            .when(signed, |b| {
-                b.child(
-                    s.icon(
-                        if live < 0. {
-                            "arrow-left"
-                        } else {
-                            "arrow-right"
-                        },
-                        13.,
-                    )
-                    .text_color(accent),
-                )
-                .when(!compact && !inline, |b| {
-                    b.child(div().text_size(s.p(11.)).text_color(s.faint).child(self.t(
-                        if live < 0. {
-                            "reverseCurrent"
-                        } else {
-                            "forwardCurrent"
-                        },
-                    )))
-                })
-            });
-
-        let number = value(live, digits);
-        let available = if inline {
-            width - if compact { 92. } else { 118. }
-        } else {
-            width - 52.
-        };
-        let font_size =
-            (available / (number.chars().count().max(1) as f32 * 0.62)).min(if inline {
-                19.
-            } else if short {
-                23.
-            } else {
-                26.
-            });
-        let unit_size: f32 = if inline { 12. } else { 14. };
-        let unit_lift = ((font_size - unit_size) * 0.16).max(0.);
-        let reading = div()
-            .flex()
-            .items_end()
-            .flex_none()
-            .gap(s.p(4.))
-            .child(
-                self.num(number)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(s.p(font_size))
-                    .line_height(s.p(font_size * 1.05))
-                    .text_color(if live.is_finite() { s.ink } else { s.faint }),
-            )
-            .child(
-                div()
-                    .pb(s.p(unit_lift))
-                    .text_size(s.p(unit_size))
-                    .line_height(s.p(unit_size * 1.05))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(accent)
-                    .child(UNITS[i]),
-            );
-
-        // Sleek calibrated precision level bar with average tick marker.
-        let meter = div()
-            .relative()
-            .h(s.p(3.))
-            .w_full()
-            .flex_none()
-            .rounded_full()
-            .bg(s.bg)
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(level))
-                    .rounded_full()
-                    .bg(accent.opacity(if s.dark { 0.85 } else { 0.80 })),
-            )
-            .when_some(avg_pos, |b, pos| {
-                b.child(
-                    div()
-                        .absolute()
-                        .left(relative(pos))
-                        .top(s.p(-1.5))
-                        .w(px(1.5))
-                        .h(s.p(6.))
-                        .rounded_full()
-                        .bg(s.ink.opacity(0.55)),
-                )
-            });
-
-        let stat_size = if compact { 10. } else { 10.5 };
-        let mut strip = row()
-            .w_full()
-            .justify_between()
-            .gap(s.p(4.))
-            .text_size(s.p(stat_size));
-        for (n, stat_val) in [stats.min, stats.mean(), stats.max].into_iter().enumerate() {
-            strip = strip.child(
-                row()
-                    .flex_none()
-                    .gap(s.p(3.))
-                    .child(div().text_color(s.faint).child(self.t(labels[n])))
-                    .child(
-                        self.num(value(stat_val, digits.min(3)))
-                            .text_color(if stats.count > 0 { s.muted } else { s.faint }),
-                    ),
-            );
-        }
-
-        let show_spark = !inline && height >= 96.;
-        let spark_h = if height >= 128. {
-            24.
-        } else if height >= 112. {
-            19.
-        } else {
-            14.
-        };
-
-        // Crisp neutral framed card with zero GPU shadow overdraw.
-        let card = col()
-            .bg(s.panel)
-            .border_1()
-            .border_color(s.line)
-            .rounded(s.p(7.))
-            .overflow_hidden()
-            .flex_none()
-            .h(s.p(height))
-            .justify_between()
-            .px(s.p(if compact { 10. } else { 12. }))
-            .py(s.p(if short { 6. } else { 8. }));
-        let card = if inline {
-            card.child(title.child(reading))
-        } else {
-            card.child(title).child(reading)
-        };
-        card.when(show_spark, |b| {
-            b.child(
-                div()
-                    .w_full()
-                    .h(s.p(spark_h))
-                    .flex_none()
-                    .child(paint_sparkline(spark, accent, s.line, s.dark, s.scale)),
-            )
-        })
-        .child(meter)
-        .child(strip)
-    }
-
     pub(super) fn readings(&self) -> Values {
         let stored = self
             .data
@@ -621,7 +881,7 @@ impl Desktop {
         self.live.unwrap_or(stored)
     }
 
-    fn sidebar(&self, width: f32, sparks: &[Sparkline; 4]) -> Stateful<Div> {
+    fn sidebar_host(&self, width: f32, sparks: Arc<[Sparkline; 4]>, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let stats = self
             .chart
@@ -630,111 +890,32 @@ impl Desktop {
             .map(|(_, s)| *s)
             .unwrap_or_else(|| self.data.summary.readings());
         let live = self.readings();
-        let compact = self.size.height < 735.;
-        let narrow = width < 224.;
-        let gap = if compact { 6. } else { 8. };
-        let bottom_h = if compact { 118. } else { 132. };
-        let height = ((self.size.height - 134. - 4. * gap - bottom_h) / 4.).clamp(71., 158.);
-
-        let mut side = col()
-            .id("readings")
-            .h_full()
-            .w(s.p(width))
-            .flex_none()
-            .gap(s.p(gap))
-            .overflow_y_scroll()
-            .track_scroll(&self.chart.readings_scroll)
-            .children(
-                (0..4)
-                    .map(|i| self.reading(i, live[i], stats.signals[i], sparks[i], height, width)),
-            );
-
-        // Bottom Energy / Capacity / Signals card (no duplicate Duration row, no shadows).
-        let mut energy = col()
-            .bg(s.panel)
-            .border_1()
-            .border_color(s.line)
-            .rounded(s.p(7.))
-            .overflow_hidden()
-            .gap(s.p(4.))
-            .px(s.p(if narrow { 10. } else { 12. }))
-            .py(s.p(if compact { 7. } else { 10. }))
-            .flex_none();
-        for (key, reading, unit) in [
-            ("energy", value(stats.energy.wh, 4), "Wh"),
-            ("capacity", value(stats.energy.mah, 2), "mAh"),
-        ] {
-            let val_size: f32 = if compact || narrow { 14. } else { 15.5 };
-            let unit_size: f32 = 11.;
-            let unit_lift = ((val_size - unit_size) * 0.16).max(0.);
-            energy = energy.child(
-                row()
-                    .gap(s.p(6.))
-                    .child(s.label(self.t(key)).text_size(s.p(11.5)))
-                    .child(spacer())
-                    .child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(s.p(4.))
-                            .child(
-                                self.num(reading)
-                                    .text_size(s.p(val_size))
-                                    .line_height(s.p(val_size * 1.1))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(s.ink),
-                            )
-                            .child(
-                                div()
-                                    .w(s.p(28.))
-                                    .pb(s.p(unit_lift))
-                                    .text_size(s.p(unit_size))
-                                    .line_height(s.p(unit_size * 1.1))
-                                    .text_color(s.muted)
-                                    .child(unit),
-                            ),
-                    ),
-            );
+        let key = SidebarKey::of(self, width, live, stats, &sparks);
+        let mono = self.mono();
+        let host = div().h_full().w(s.p(width)).flex_none();
+        if self.sidebar_view.read(cx).matches(&key, &mono) {
+            host.child(
+                AnyView::from(self.sidebar_view.clone())
+                    .cached(StyleRefinement::default().size_full()),
+            )
+        } else {
+            let state = SidebarState {
+                skin: s,
+                mono,
+                locale: self.prefs.locale,
+                width,
+                window_height: self.size.height,
+                live,
+                stats,
+                sparks,
+                signed_current: self.prefs.flag("signedCurrent"),
+                temp_on: self.connection.temp_on,
+                scroll: self.chart.readings_scroll.clone(),
+            };
+            self.sidebar_view
+                .update(cx, |view, _| view.update(key, state, &self.prefs));
+            host.child(self.sidebar_view.clone())
         }
-
-        let mut signals = col()
-            .mt(s.p(if compact { 2. } else { 4. }))
-            .pt(s.p(if compact { 5. } else { 7. }))
-            .border_t_1()
-            .border_color(s.grid)
-            .gap(s.p(if compact { 3. } else { 4. }))
-            .flex_none()
-            .child(s.section_label(self.t("signals")).text_color(s.faint));
-        for pair in [4usize, 6usize] {
-            signals = signals.child(row().gap(s.p(if narrow { 8. } else { 14. })).children(
-                [pair, pair + 1].map(|channel| {
-                    row()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(s.p(4.))
-                        .text_size(s.p(if narrow { 11. } else { 11.5 }))
-                        .child(s.dot(s.colors[channel]))
-                        .child(
-                            div()
-                                .font_family(self.mono())
-                                .text_color(s.muted)
-                                .child(self.t(LABELS[channel])),
-                        )
-                        .child(spacer())
-                        .child(self.num(value(live[channel], 2)).text_color(
-                            if live[channel].is_finite() {
-                                s.ink
-                            } else {
-                                s.faint
-                            },
-                        ))
-                        .child(div().text_size(s.p(10.5)).text_color(s.faint).child("V"))
-                }),
-            ));
-        }
-
-        side = side.child(energy.child(signals));
-        side
     }
 
     fn legend(&self, cx: &mut Context<Self>) -> Div {
@@ -882,7 +1063,7 @@ impl Desktop {
                 .min_h_0()
                 .flex_1()
                 .p(s.p(if short { 5. } else { 8. }))
-                .child(self.sidebar(width, &sparks))
+                .child(self.sidebar_host(width, sparks, cx))
                 .child(s.scrollbar(&self.chart.readings_scroll, cx))
                 .child(
                     row()
