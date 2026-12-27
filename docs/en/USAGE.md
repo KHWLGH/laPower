@@ -4,7 +4,7 @@
 
 # User guide
 
-This guide covers the GPUI development build of laPower. The earlier simulated Windows screenshots illustrate the workspace layout. The native build uses new colors, fonts, charts and controls. The examples use custom temperature, signal line and sampling settings.
+This guide covers the native GPUI desktop build of laPower. The simulated screenshots show the current workspace layout in light and dark themes; temperature, signal lines, and sampling rates reflect the demo scenario.
 
 - [Getting started](#getting-started)
 - [Interface overview](#interface-overview)
@@ -72,7 +72,7 @@ The status bar shows recording state on the left. With a meter connected, click 
 | `Auto pause` and arrow | Main button enables/disables auto pause; arrow configures trigger rule, threshold, and hold duration |
 | `Temperature service` and arrow | Main button connects/disconnects the temperature source; arrow selects Device/External TCP, IP, and port |
 
-Use the main button to run an action and the adjacent arrow to open its options. Click `Apply` after changing display, auto pause or temperature settings. Press `Esc` to close a dialog.
+Use the main button to run an action and the adjacent arrow to open a frameless anchored dropdown popover. Toggles and menu choices in `Display`, `Export CSV`, `Auto pause`, and `Temperature service` take effect immediately; numeric or text fields commit on `Enter` or when closing the popover. Press `Esc` or click outside to close.
 
 ### Sample rate
 
@@ -91,7 +91,7 @@ If POWER-Z 1000 samples/s is unsupported or authentication fails, the app falls 
 
 ### Readings and statistics
 
-The left panel shows voltage, current, power, temperature, energy, capacity, and signal lines. Beneath each main card, `Min` / `Average` / `Max` reflect recorded samples only (live preview changes during pauses are excluded).
+The left panel shows voltage, current, power, temperature, energy, capacity, and signal lines. Each main card includes a live mini sparkline waveform, a calibrated level bar with an average tick mark, and `Min` / `Average` / `Max` statistics reflecting recorded samples only (live preview changes during pauses are excluded).
 
 Energy (Wh) and capacity (mAh) are integrated from samples, excluding pauses and excessively large time gaps, and are preserved on resume or recalculated on import. Enabling `Record current direction` displays a direction arrow while computing power and totals from magnitudes. Drag the panel divider to resize; overflow scrolls inside the panel without reserving scrollbar space.
 
@@ -100,8 +100,8 @@ Energy (Wh) and capacity (mAh) are integrated from samples, excluding pauses and
 - Open `Display` to toggle curves. Voltage, current, power, and temperature are enabled by default (enabling the temperature curve does not connect its source); D+/D− and CC1/CC2 default off.
 - `Curve shading` at the top defaults on and persists; disabling it preserves each main channel's fill opacity (0–100%, default 15%; `0` removes fill only) and restores them when re-enabled. Recording, pausing, and zooming never change shading automatically. The legend reflects currently visible channels.
 - Y axes start at zero (extending negative when needed) with quantized shared grid steps and aligned round ticks across all four axes. `Display` adjusts per-channel color, fill opacity, line width (auto/manual), and `Y offset` (`0` resets) as visual projections without modifying stored samples or integrals.
-- Click a swatch to choose from 24 colors or enter `#RRGGBB` directly. Use the arrow keys to move through the palette and `Enter` to select a color. With `Curve shading` enabled, the fill fades toward each channel’s zero line. Set opacity to 0% to hide the fill or 100% for a solid fill. Click `Apply` to save.
-- Hover the main plot for exact valid channel readings at that timestamp. Scroll over the main plot or timeline navigator to zoom horizontally (zooming a historical window stays in history; zooming while following live data preserves live follow), drag the main plot horizontally to pan when zoomed in, and drag the timeline handles to resize/pan the selected window. Vertical axes do not refit while scrolling/dragging; new peaks apply once the gesture ends.
+- Click a swatch to choose from 24 colors or enter `#RRGGBB` directly. Use the arrow keys to move through the palette and `Enter` to select a color. With `Curve shading` enabled, the fill fades toward each channel’s zero line. Set opacity to 0% to hide the fill or 100% for a solid fill; changes apply immediately.
+- Hover the main plot to display a mouse-following crosshair HUD (locked to the pointer without drifting as live data scrolls) with exact valid channel readings at that timestamp. Scroll over the main plot or timeline navigator to zoom horizontally (zooming a historical window stays in history; zooming while following live data preserves live follow), drag horizontally past the 3 px threshold on a zoomed plot to pan (single clicks never pause or freeze live follow), and drag the timeline handles to resize/pan the selected window. Vertical axes do not refit while scrolling/dragging; new peaks apply once the gesture ends.
 - `Selected range only` (off by default) restricts min/avg/max and energy/capacity statistics to the timeline window without removing data or limiting exports.
 
 See [Performance benchmarks and limits](PERFORMANCE.md) and [Architecture](ARCHITECTURE.md) for rendering and integration internals.
@@ -115,7 +115,7 @@ Enable `Mark immediately` under `Settings → Charts & recording` to skip the pr
 
 ### Auto pause
 
-1. Open the arrow beside `Auto pause`, choose `Voltage <`, `Current <` or `Power <`, enter a threshold and duration in seconds, then click `Apply`.
+1. Open the arrow beside `Auto pause`, choose `Voltage <`, `Current <` or `Power <`, and enter a threshold and duration in seconds (press `Enter` or close the dropdown to save).
 2. Click the main `Auto pause` button (highlighted when active), then start or continue recording.
 
 Recording pauses when readings stay at or below the threshold (equality is included) for the hold duration; a `0` duration triggers on the first matching sample. Defaults are disabled, `None`, and `0`; changing fields alone does not enable it.
@@ -124,8 +124,8 @@ Recording pauses when readings stay at or below the threshold (equality is inclu
 
 Temperature acquisition, curve visibility, and the CSV temperature column are independent controls:
 
-1. Open the `Temperature service` arrow and pick `Source`: `Device` reads the meter sensor (connect the meter first, no external tool needed); `External` connects to a TCP server (default `127.0.0.1:1573`).
-2. Click `Apply`, then click the main `Temperature service` button to connect. Valid readings appear on the temperature card and are saved with the monitoring data.
+1. Open the `Temperature service` arrow and pick `Source`: `Device` reads the meter sensor (connect the meter first, no external tool needed); `External` connects to a TCP server (default `127.0.0.1:1573`, saved on `Enter` or closing the dropdown).
+2. Click the main `Temperature service` button to connect. Valid readings appear on the temperature card and are saved with the monitoring data.
 3. Toggle temperature visibility in `Display` and `Include temperature` in CSV options separately as needed.
 
 Source, IP, and port lock while connected (disconnect first); restart requires manual reconnection. `Device` temperature resets when the meter disconnects, whereas `External` TCP runs independently; historical readings remain after disconnection with missing values left blank. See [External temperature service](DEVELOPMENT.md#external-temperature-service) for the protocol and Python examples.
@@ -201,7 +201,7 @@ Live capture shows a memory warning at 500,000 messages and stops accepting new 
 
 In narrow windows, open the `Display` menu to the right of the filter to change `Hide GoodCRC`, `Auto scroll`, and `Follow recording`.
 
-Columns show `#`, `Elapsed` (or `System time` when "Display system time" is enabled), `SOP`, `Msg`, `ID`, `Direction`, `Obj`, `Rev`, `V/I` (nearby meter sample), and `Summary`. Select any row to inspect raw bytes, header fields, and decoded PDO/RDO trees. To capture a new charger handshake, start recording before reconnecting the tested link.
+Columns show `#`, `Elapsed` (or `System time` when "Display system time" is enabled), `SOP`, `Msg`, `ID`, `Direction`, `Obj`, `Rev`, `V/I` (nearby meter sample), and `Summary`. Select any row to inspect 3-tier color-coded horizontal tables for raw frame words, message header fields (with semantic role highlighting), and Data Object / PDO / RDO bit fields (with horizontal/vertical scrolling and hover tooltips for full field names and bit ranges). To capture a new charger handshake, start recording before reconnecting the tested link.
 
 ## POWER-Z protocol control
 
@@ -237,9 +237,9 @@ Always visible in the title bar, this tab enables controls only when a supported
 
 > **Warning:** Detection switches protocols and runs 5 V load checks—disconnect any downstream load first.
 
-- **Scan modes and result matrix**: `Auto detect` (~4 min budget) runs standard scanning plus individual probes for inconclusive standard protocols; `Full scan` (~7 min budget) tries `entry list+` first for VOOC/SVOOC and MTK PE (falling back to standard scan if needed; older PDM marks unsupported extensions “Not checked”). Results separate Supported, Not supported, Not checked, and Unconfirmed across PD, Standard, and Vendor groups, keeping VOOC/SVOOC and MTK PE 1.0/2.0 distinct without cross-inference or wattage guesses. Expand “Evidence” for raw replies; `Use for trigger` only switches to `Trigger` and fills the form.
+- **Scan modes and result matrix**: `Auto detect` (~4 min budget) runs standard scanning plus individual probes for inconclusive standard protocols (`entry list` waits up to `45 s` idle and gracefully falls back to probing remaining protocols plus independent PD discovery if firmware omits `done`); `Full scan` (~7 min budget) tries `entry list+` first for VOOC/SVOOC and MTK PE (falling back to standard scan if needed; older PDM marks unsupported extensions “Not checked”). Results separate Supported, Not supported, Not checked, and Unconfirmed across PD, Standard, and Vendor groups, keeping VOOC/SVOOC and MTK PE 1.0/2.0 distinct without cross-inference or wattage guesses. Expand “Evidence” for raw replies; `Use for trigger` only switches to `Trigger` and fills the form.
 - **Independent PD discovery and version rules**: Detection ignores scan-embedded PD status and runs `reset → entry pd → pd pdo` after all other probes (unless cancelled). PD revision prefers a complete `Get_Revision` response, then an explicit meter-scan PD 3.0/3.1/3.2 label, then the minimum implied by PDOs (PPS ≥ 3.0, EPR ≥ 3.1, SPR AVS ≥ 3.2; ordinary fixed PDOs cannot distinguish versions). A lower `Get_Revision` cannot override SPR AVS's PD 3.2 floor and triggers an explicit conflict notice.
-- **5 V verification and reset**: Single-protocol 5 V probes take the median of five fresh samples ≥ 500 ms after acknowledgement within `max(200 mV, 3%)` (up to 12 s). Completion and cancellation immediately attempt reset and 5 V verification within 15 s, warning if recovery is unconfirmed.
+- **5 V verification and reset**: Single-protocol 5 V probes take the median of five fresh samples ≥ 500 ms after acknowledgement within USB-PD `vSafe5V` `±500 mV` (`max(200 mV, 3%)` for other voltages, up to 12 s). Completion and cancellation immediately attempt reset and 5 V verification within 15 s, warning if recovery is unconfirmed.
 - **Export image report**: Click **Export image report** to save a 16:9 PNG (1920×1080 / 2560×1440 / 3840×2160; light/dark theme saved independently from monitoring reports). Opening the dialog freezes the scan snapshot, showing all protocol states, PD version, and complete PDOs with SPR AVS bands (`*` marks Vmax × I reference power, `†` marks AVS current at max voltage, `—` marks missing values; partial/cancelled runs remain exportable with warnings).
 
 ## Settings
@@ -294,7 +294,7 @@ macOS maps `Ctrl` to `Command`. Click any binding to rebind (Escape cancels), un
 
 ### Recovery & reset
 
-`Keep temporary recovery files` (on by default) writes once per second to app cache while recording. Unfinished sessions appear here with `Recover` / `Delete` (recovering replaces Monitor data after confirmation and excludes separate PD JSON). Clean clear, import, or exit removes temporary files after synchronization.
+`Keep temporary recovery files` (on by default) checkpoints to app cache while recording—roughly once per second at normal rates, or quietly every ~3 s at high sample rates (≥ 200 Hz), with an immediate flush on pause, disconnect, or exit. Unfinished sessions appear here with `Recover` / `Delete` (recovering replaces Monitor data after confirmation and excludes separate PD JSON). Clean clear, import, or exit removes temporary files after synchronization.
 
 `Reset all settings` restores preferences and shortcuts only, unlike Monitor's data-clearing `Reset`.
 
@@ -313,7 +313,7 @@ SUM,1
 TotalTime,00:00:00.250
 SampTime(ms),250
 DateTime,2026-10-17 12:00:00
-Software,laPower 0.3.1
+Software,laPower 0.4.0
 Device,WITRN K2 (0716:5060)
 Points,mean
 

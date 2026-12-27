@@ -35,7 +35,7 @@ Besides voltage, current, power, and temperature, laPower records **D+ / D− / 
 
 ## 📸 Interface preview
 
-The Windows **0.3.2** screenshots use simulated data to show the earlier layout. GPUI uses new colors, typography, and controls and follows the system theme by default. See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
+These native GPUI screenshots are rendered from simulated data via `cargo xtask showcase`; the app follows the system theme by default. See [Development showcase](docs/en/DEVELOPMENT.md#development-showcase) to regenerate the full set.
 
 | Light theme | Dark theme |
 | :---: | :---: |
@@ -60,19 +60,19 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 
 ### Live monitoring
 
-- Voltage, current, power, and temperature cards, each with minimum, maximum, and average statistics.
+- Voltage, current, power, and temperature cards, each with a live mini sparkline, calibrated level bar with an average tick, and minimum, maximum, and average statistics.
 - **Integrated energy (Wh) and capacity (mAh)** computed in software from samples while filtering out host clock jumps caused by sleep or NTP adjustments (over 8× sample interval and at least 2 s).
 - **Signal voltages** D+ / D− / CC1 / CC2 can be overlaid on the chart and exported in CSV (resolution depends on the meter; WITRN CC1/CC2 resolution is 0.1 V).
 - Optional **signed current recording** preserves current direction (positive forward, negative reverse; native ±10 A on K2) with a sidebar direction arrow.
 - **Auto pause** stops recording when voltage, current, or power stays at or below a threshold for a set duration, suited for unattended charge/discharge tests.
 - **POWER-Z high-rate sampling**: authenticated AdcQueue sampling at 1000 samples/s on KM003C/KM002C, falling back to 100 samples/s if authentication fails.
-- **Crash recovery and limits**: temporary recovery files flush roughly once per second to app cache (removed on clean exit), with a default 512 MB per-recording limit that auto-pauses when reached; export explicitly for long-term CSV storage.
+- **Crash recovery and limits**: temporary recovery files checkpoint to app cache roughly once per second (or quietly every ~3 s at high sample rates ≥ 200 Hz, flushing immediately on pause, disconnect, or exit, and removed on clean exit), with a default 512 MB per-recording limit that auto-pauses when reached; export explicitly for long-term CSV storage.
 
 ### USB-PD analysis
 
 - Decodes SOP/SOP′ control, data, and extended messages, plus Hard Reset and Cable Reset.
 - Message list with role-direction badges (`SRC → SNK`, `SRC|SNK → Plug`) and **PDO/RDO summaries**, such as `Fixed: 5.0V 9.0V 12.0V 15.0V 20.0V SPR AVS: 9-15V@3.0A PPS: 5.0-21.0V` or `Position:7 PPS:8.0V,3.45A`.
-- Detail panel unpacks each frame **word by word**: raw Data Object hex → header fields → full bit-field tables per PDO.
+- Detail panel unpacks each frame **word by word** in 3-tier color-coded horizontal tables: cyan raw frame words → blue message header fields (with role highlighting) → green bit-field tables per Data Object / PDO.
 - Filter by message type and toggle off GoodCRC link-layer acknowledgements.
 - **Follow recording** synchronizes PD capture start/pause/clear with Monitor; a virtualized list keeps hundreds of thousands of entries scrollable.
 
@@ -80,7 +80,7 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 
 - Native plots support **8 traces and 4 aligned axes** (A, V, W, °C). Dense regions retain the first, last, minimum, and maximum samples per time bucket and preserve gaps. Cursor values, statistics, and energy use the original samples.
 - Zoom with the wheel, drag to pan, or follow the recording on the plot and timeline. Vertical axes and overview bounds stay fixed during a gesture and catch up after release. See [performance measurements](docs/en/PERFORMANCE.md).
-- Hover tooltips display active finite channels, and the `Display` panel adjusts per-channel visibility, curve shading (enabled and persisted by default), fill opacity (0–100%), color, line thickness, and vertical offset (`Y offset`) without altering stored samples.
+- A mouse-following crosshair HUD stays locked to the pointer without drifting during live recording; the anchored `Display` dropdown immediately adjusts per-channel visibility, curve shading (enabled and persisted by default), fill opacity (0–100%), color, line thickness, and vertical offset (`Y offset`) without altering stored samples.
 
 ### Recording and interoperability
 
@@ -93,7 +93,7 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 ### Interface
 
 - Tabbed workspaces (Monitor / PD analysis / Protocol control / Settings) with title-bar device connection available everywhere; Protocol control stays visible and activates on supported POWER-Z connections.
-- **System / Light / Dark** themes use warm white, graphite, and orange accents, monospaced readings, and segmented meters. Choose a local PNG, JPEG, or WebP background with adjustable opacity and blur.
+- **System / Light / Dark** themes pair neutral light and graphite surfaces with restrained blue accents, monospaced tabular readings, live mini sparklines, calibrated level meters, and frameless anchored dropdown popovers. Choose a local PNG, JPEG, or WebP background with adjustable opacity and blur.
 - Live **English, 简体中文, 繁體中文, 日本語** UI switching without dropping connections, recordings, or chart state, with automatic system locale detection (see [Language selection](docs/en/DEVELOPMENT.md#language-selection)).
 - **UI scale 50–200%**; macOS uses native window controls, Windows keeps Win11 Snap Layouts support, and Windows/Linux place window controls on the right.
 
