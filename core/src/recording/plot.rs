@@ -68,7 +68,9 @@ impl Pending {
 #[derive(Default)]
 struct Strip {
     projection: Projection,
-    curve: Vec<u32>,
+    // Always maintained all-zero between frames via in-place clearing during scan.
+    crossings: Vec<u8>,
+    active: Vec<u8>,
     coverage: Vec<Span>,
 }
 
@@ -274,157 +276,33 @@ impl Layer<'_> {
         }
     }
 
-    #[inline]
-    fn fill_run(
-        rows: &mut [&mut [Color]],
-        cols: std::ops::Range<usize>,
-        lut: &[u8],
-        lut_color: &[Color],
-        color: Color,
-        first_fill: bool,
-        reverse: bool,
-    ) {
-        let (x0, x1) = (cols.start, cols.end);
-        if first_fill {
-            if x1 - x0 == 1 {
-                if reverse {
-                    for (row, &px_color) in rows.iter_mut().zip(lut_color.iter().rev()) {
-                        row[x0] = px_color;
-                    }
-                } else {
-                    for (row, &px_color) in rows.iter_mut().zip(lut_color) {
-                        row[x0] = px_color;
-                    }
-                }
-            } else if reverse {
-                for (row, &px_color) in rows.iter_mut().zip(lut_color.iter().rev()) {
-                    row[x0..x1].fill(px_color);
-                }
-            } else {
-                for (row, &px_color) in rows.iter_mut().zip(lut_color) {
-                    row[x0..x1].fill(px_color);
-                }
-            }
-        } else if x1 - x0 == 1 {
-            if reverse {
-                for (row, (&alpha, &px_color)) in rows
-                    .iter_mut()
-                    .zip(lut.iter().rev().zip(lut_color.iter().rev()))
-                {
-                    let cur = row[x0];
-                    row[x0] = if cur[3] == 0 {
-                        px_color
-                    } else {
-                        over(cur, color, alpha)
-                    };
-                }
-            } else {
-                for (row, (&alpha, &px_color)) in rows.iter_mut().zip(lut.iter().zip(lut_color)) {
-                    let cur = row[x0];
-                    row[x0] = if cur[3] == 0 {
-                        px_color
-                    } else {
-                        over(cur, color, alpha)
-                    };
-                }
-            }
-        } else if reverse {
-            for (row, (&alpha, &px_color)) in rows
-                .iter_mut()
-                .zip(lut.iter().rev().zip(lut_color.iter().rev()))
-            {
-                let mut prev = [0; 4];
-                let mut blended = px_color;
-                for px in &mut row[x0..x1] {
-                    let cur = *px;
-                    if cur != prev {
-                        prev = cur;
-                        blended = if cur[3] == 0 {
-                            px_color
-                        } else {
-                            over(cur, color, alpha)
-                        };
-                    }
-                    *px = blended;
-                }
-            }
-        } else {
-            for (row, (&alpha, &px_color)) in rows.iter_mut().zip(lut.iter().zip(lut_color)) {
-                let mut prev = [0; 4];
-                let mut blended = px_color;
-                for px in &mut row[x0..x1] {
-                    let cur = *px;
-                    if cur != prev {
-                        prev = cur;
-                        blended = if cur[3] == 0 {
-                            px_color
-                        } else {
-                            over(cur, color, alpha)
-                        };
-                    }
-                    *px = blended;
-                }
-            }
-        }
-    }
-
-    fn fill(&mut self, projection: &Projection, curve: &mut Vec<u32>) {
+    fn fill(&mut self, projection: &Projection, crossings: &mut Vec<u8>, active: &mut Vec<u8>) {
         let width = self.width;
         let height = self.plot.height;
         if width == 0 || height == 0 {
             return;
         }
-        let active_fills = self.plot.traces[..4]
-            .iter()
-            .filter(|t| t.fill > 0 && t.width > 0. && t.max > t.min)
-            .count();
-        if active_fills == 0 {
-            return;
+        let needed = width * (height + 1);
+        if crossings.len() < needed {
+            crossings.resize(needed, 0);
         }
-        // Automatically attenuate gradient peak when multiple filled channels are
-        // active so overlapping fills never stack into mud over D+/D-/CC traces.
-        let multi = 1. / (active_fills as f32).sqrt();
-        // FabFilter-style vertical fade skirt immediately beneath each trace,
-        // decaying smoothly to 0% well before the lower signal region.
-        let band = (if height <= 96 {
-            (height as f32 * 0.55).round()
-        } else {
-            (height as f32 * 0.28).round()
-        } as usize)
-            .clamp(16, 112)
-            .min(height);
-        let mut lut = [0u8; 112];
-        let mut lut_color = [[0u8; 4]; 112];
-        let scale_x = self.plot.width as f64 / (self.plot.end - self.plot.start);
-        let y_max = height as isize;
-        curve.resize(width, u32::MAX);
-        let mut first_fill = true;
+        debug_assert!(crossings[..needed].iter().all(|&b| b == 0));
 
+        let mut baseline = [0usize; 4];
+        let mut min_y = height;
+        let mut max_y = 0usize;
+        let mut has_fill = false;
+        let scale_x = self.plot.width as f64 / (self.plot.end - self.plot.start);
         for (i, trace) in self.plot.traces[..4].iter().enumerate() {
             let line = &projection.lines[i];
-            if trace.fill == 0 || trace.width <= 0. || trace.max <= trace.min || line.len() < 2 {
+            if trace.fill == 0 || line.len() < 2 {
                 continue;
             }
-            let peak = f32::from(trace.fill) * multi;
-            let inv_band = 1. / band as f32;
-            let color = trace.color;
-            let mut effective_band = 0;
-            for d in 0..band {
-                let falloff = 1. - d as f32 * inv_band;
-                let alpha = (peak * falloff * falloff).round().clamp(0., 255.) as u8;
-                lut[d] = alpha;
-                lut_color[d] = [color[0], color[1], color[2], alpha];
-                if alpha > 0 {
-                    effective_band = d + 1;
-                }
-            }
-            if effective_band == 0 {
-                continue;
-            }
+            let bit = 1u8 << i;
             let scale_y = height as f64 / (trace.max - trace.min);
-            let zero = ((trace.max * scale_y).round() as isize).clamp(0, y_max) as usize;
-            curve.fill(u32::MAX);
-            let mut has_curve = false;
+            let zero = ((trace.max * scale_y).round() as usize).min(height);
+            baseline[i] = zero;
+            let zero_row = zero * width;
             let mut prev_x = (line[0].x - self.plot.start) * scale_x;
             let mut prev_y = (trace.max - line[0].y) * scale_y;
             for pair in line.windows(2) {
@@ -445,68 +323,97 @@ impl Layer<'_> {
                 }
                 let dy_dx = (y1 - y0) / (x1 - x0);
                 let y_start = y0 + ((begin + self.left) as f64 + 0.5 - x0) * dy_dx;
-                for (offset, slot) in curve[begin..end].iter_mut().enumerate() {
-                    let y = ((y_start + offset as f64 * dy_dx).round() as isize).clamp(0, y_max)
-                        as usize;
-                    if *slot == u32::MAX || y.abs_diff(zero) > (*slot as usize).abs_diff(zero) {
-                        *slot = y as u32;
+                let mut touched = false;
+                for (offset, x) in (begin..end).enumerate() {
+                    let y = ((y_start + offset as f64 * dy_dx).round() as usize).min(height);
+                    if y != zero {
+                        crossings[y * width + x] ^= bit;
+                        crossings[zero_row + x] ^= bit;
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                        touched = true;
                     }
                 }
-                has_curve = true;
-            }
-            if !has_curve {
-                continue;
-            }
-            // Coalesce adjacent columns sharing the same curve row into runs and
-            // touch strictly the non-zero vertical alpha horizon of each run.
-            let mut wrote = false;
-            let mut x = 0;
-            while x < width {
-                let raw = curve[x];
-                let mut end_x = x + 1;
-                while end_x < width && curve[end_x] == raw {
-                    end_x += 1;
+                if touched {
+                    min_y = min_y.min(zero);
+                    max_y = max_y.max(zero);
+                    has_fill = true;
                 }
-                if raw != u32::MAX {
-                    let cy = raw as usize;
-                    if cy < zero {
-                        let y_bot = (cy + effective_band).min(zero);
-                        if cy < y_bot {
-                            let len = y_bot - cy;
-                            Self::fill_run(
-                                &mut self.rows[cy..y_bot],
-                                x..end_x,
-                                &lut[..len],
-                                &lut_color[..len],
-                                color,
-                                first_fill,
-                                false,
-                            );
-                            wrote = true;
-                        }
-                    } else if cy > zero {
-                        let y_top = cy.saturating_sub(effective_band).max(zero);
-                        if y_top < cy {
-                            let len = cy - y_top;
-                            Self::fill_run(
-                                &mut self.rows[y_top..cy],
-                                x..end_x,
-                                &lut[..len],
-                                &lut_color[..len],
-                                color,
-                                first_fill,
-                                true,
-                            );
-                            wrote = true;
-                        }
-                    }
-                }
-                x = end_x;
-            }
-            if wrote {
-                first_fill = false;
             }
         }
+        if !has_fill || min_y >= max_y {
+            return;
+        }
+
+        // Single vertical prefix XOR composites all four zero-line shaded areas
+        // in one pass. Only rows within min_y..max_y are scanned, and non-zero
+        // crossing words are cleared in place so the buffer stays clean across
+        // frames with zero per-frame memset.
+        let scan_end = max_y.min(height);
+        active.resize(width, 0);
+        active.fill(0);
+        let mut palette = [[0; 4]; 16];
+        let mut previous = [0; 4];
+        let fade_scale = 1.5 / height as f32;
+        let fills: [f32; 4] = std::array::from_fn(|i| f32::from(self.plot.traces[i].fill));
+        let groups = width / 8 * 8;
+        let rows = &crossings[min_y * width..scan_end * width];
+
+        for (offset, (output, row)) in self.rows[min_y..scan_end]
+            .iter_mut()
+            .zip(rows.chunks_exact(width))
+            .enumerate()
+        {
+            let y = min_y + offset;
+            let opacity = std::array::from_fn(|i| {
+                let fill = fills[i];
+                if fill == 0. {
+                    0
+                } else {
+                    let fade = (baseline[i].abs_diff(y) as f32 * fade_scale).min(1.);
+                    (fill * (fade + (1. - fade) * fill / 255.)).round() as u8
+                }
+            });
+            if opacity != previous {
+                for (i, alpha) in opacity.into_iter().enumerate() {
+                    let bit = 1 << i;
+                    for mask in 0..bit {
+                        palette[mask | bit] = over(palette[mask], self.plot.traces[i].color, alpha);
+                    }
+                }
+                previous = opacity;
+            }
+            let blocks = output
+                .as_chunks_mut::<8>()
+                .0
+                .iter_mut()
+                .zip(row.as_chunks::<8>().0)
+                .zip(active.as_chunks_mut::<8>().0);
+            for ((pixels, changes), state) in blocks {
+                let bits = u64::from_ne_bytes(*state) ^ u64::from_ne_bytes(*changes);
+                state.copy_from_slice(&bits.to_ne_bytes());
+                if bits == 0 {
+                    continue;
+                }
+                if bits.rotate_left(8) == bits {
+                    pixels.fill(palette[bits as u8 as usize]);
+                } else {
+                    for (pixel, mask) in pixels.iter_mut().zip(bits.to_ne_bytes()) {
+                        *pixel = palette[mask as usize];
+                    }
+                }
+            }
+            for i in groups..width {
+                active[i] ^= row[i];
+                let mask = active[i];
+                if mask != 0 {
+                    output[i] = palette[mask as usize];
+                }
+            }
+        }
+        // Clear strictly the touched vertical band so crossings stays clean across frames.
+        crossings[min_y * width..(max_y + 1) * width].fill(0);
+        debug_assert!(crossings[..needed].iter().all(|&b| b == 0));
     }
 }
 
@@ -526,7 +433,7 @@ impl Strip {
         self.projection
             .update_columns(data, plot.start..plot.end, plot.width, columns, visible);
         if plot.traces[..4].iter().any(|t| t.fill > 0) {
-            layer.fill(&self.projection, &mut self.curve);
+            layer.fill(&self.projection, &mut self.crossings, &mut self.active);
         }
         self.coverage.resize(layer.width, Span::default());
         for (trace, points) in plot.traces.iter().zip(&self.projection.lines) {
@@ -551,6 +458,19 @@ impl Painter {
     // frame's immutable recording and scratch buffers. It never calls the UI.
     pub fn prepare(&mut self, data: Arc<Recording>, plot: Plot) -> Option<Pending> {
         let pool = plot.pool()?;
+        let mut painter = std::mem::take(self);
+        let (send, result) = mpsc::sync_channel(1);
+        pool.spawn(move || {
+            let pixels = painter.render(&data, &plot);
+            let _ = send.send((painter, pixels));
+        });
+        Some(Pending { plot, result })
+    }
+
+    // Schedule rasterization off the UI thread even for small surfaces such as
+    // the overview strip (< 240k px), avoiding synchronous main-thread stalls.
+    pub fn prepare_background(&mut self, data: Arc<Recording>, plot: Plot) -> Option<Pending> {
+        let pool = WORKERS.as_ref()?;
         let mut painter = std::mem::take(self);
         let (send, result) = mpsc::sync_channel(1);
         pool.spawn(move || {
@@ -638,48 +558,39 @@ mod tests {
     }
 
     #[test]
-    fn gradient_fill_fades_top_down_and_attenuates_with_multiple_channels() {
+    fn zero_line_fill_fades_toward_zero_and_reuses_clean_crossings() {
         let mut data = Recording::default();
         for i in 0..20 {
             data.push(sample(i as f64, [8., 8., 8., 8., 0., 0., 0., 0.]));
         }
-        let mut single = [blank_trace(); CHANNELS];
-        single[0] = Trace {
+        let mut traces = [blank_trace(); CHANNELS];
+        traces[0] = Trace {
             min: 0.,
             max: 10.,
             width: 1.,
             color: [50, 180, 240, 255],
             fill: 38,
         };
-        let mut multi = single;
-        for slot in &mut multi[..4] {
-            *slot = single[0];
-        }
         let mut painter = Painter::default();
-        let make_plot = |traces| Plot {
+        let plot = Plot {
             width: 64,
             height: 200,
             start: 0.,
             end: 19.,
             traces,
         };
-        let single_px = painter.render(&data, &make_plot(single));
-        let multi_px = painter.render(&data, &make_plot(multi));
+        let first_px = painter.render(&data, &plot);
+        let second_px = painter.render(&data, &plot);
+        assert_eq!(first_px, second_px);
+
         let alpha_at = |buf: &[u8], y: usize| buf[(y * 64 + 32) * 4 + 3];
-
-        // Curve is at y = 40 (8/10 of height 200). Just below stroke should have
-        // gentle gradient alpha fading smoothly to zero before bottom region.
-        let near_single = alpha_at(&single_px, 46);
-        let mid_single = alpha_at(&single_px, 68);
-        let bottom_single = alpha_at(&single_px, 160);
-        assert!(near_single > mid_single && mid_single > bottom_single);
-        assert_eq!(bottom_single, 0);
-
-        // Multi-channel fill stays clean at the bottom and never piles up into heavy mud.
-        let near_multi = alpha_at(&multi_px, 46);
-        let bottom_multi = alpha_at(&multi_px, 160);
-        assert_eq!(bottom_multi, 0);
-        assert!(near_multi < 75);
+        // Above the trace (y = 40) is transparent; below fades linearly toward zero (y = 200).
+        assert_eq!(alpha_at(&first_px, 20), 0);
+        let top = alpha_at(&first_px, 46);
+        let mid = alpha_at(&first_px, 140);
+        let near_zero = alpha_at(&first_px, 198);
+        assert_eq!(top, 38);
+        assert!(top > mid && mid > near_zero && near_zero > 0);
     }
 
     #[test]
@@ -709,8 +620,9 @@ mod tests {
             },
         );
         let alpha_at = |x: usize, y: usize| pixels[(y * 60 + x) * 4 + 3];
-        // Zero line is at y = 100, trace is at y = 180. Fade climbs upward from y = 180.
-        assert!(alpha_at(10, 174) > alpha_at(10, 150));
+        // Zero line is at y = 100, trace is at y = 180. Fade decreases moving up toward zero.
+        assert!(alpha_at(10, 174) > alpha_at(10, 120));
+        assert!(alpha_at(10, 102) > 0);
         assert_eq!(alpha_at(10, 50), 0);
         // Middle gap column stays completely transparent.
         assert_eq!(alpha_at(30, 174), 0);

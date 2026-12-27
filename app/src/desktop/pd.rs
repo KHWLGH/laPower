@@ -201,7 +201,7 @@ impl Default for Analysis {
             revision: 0,
             selected: None,
             detail: None,
-            split: 0.50,
+            split: 0.55,
             scroll: Default::default(),
             detail_scroll: Default::default(),
         }

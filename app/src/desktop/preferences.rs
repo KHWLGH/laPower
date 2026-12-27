@@ -4,7 +4,7 @@
 use super::*;
 use crate::app_error::AppError;
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -172,7 +172,11 @@ impl Preferences {
         let mut doc = stored(&path)?;
         doc["appSettings"] = self.values.clone();
         let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
-        serde_json::to_writer_pretty(&mut tmp, &doc)?;
+        {
+            let mut writer = io::BufWriter::new(&mut tmp);
+            serde_json::to_writer_pretty(&mut writer, &doc)?;
+            writer.flush()?;
+        }
         tmp.as_file().sync_all()?;
         tmp.persist(path).map_err(|e| e.error)?;
         Ok(())

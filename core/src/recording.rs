@@ -19,9 +19,12 @@ pub const CHANNELS: usize = 8;
 pub const BYTES_PER_POINT: usize = 112;
 const TILE: usize = 32;
 const GROUP: usize = 256;
+const SUPER_BLOCKS: usize = 8;
+const SUPER_SPAN: usize = SUPER_BLOCKS * PAGE;
 const _: () = assert!(
     PAGE > 0
         && PAGE <= u16::MAX as usize + 1
+        && SUPER_SPAN <= u16::MAX as usize + 1
         && PAGE.is_multiple_of(GROUP)
         && GROUP.is_multiple_of(TILE)
         && TILE == u32::BITS as usize
@@ -128,16 +131,22 @@ impl Energy {
     }
 
     fn add_columns(&mut self, x: &[f64], current: &[f64], power: &[f64], segments: Option<&[f64]>) {
-        assert_eq!(x.len(), current.len());
-        assert_eq!(x.len(), power.len());
+        let len = x.len();
+        assert_eq!(len, current.len());
+        assert_eq!(len, power.len());
         if let Some(segments) = segments {
-            assert_eq!(x.len(), segments.len());
-        }
-        for i in 1..x.len() {
-            if segments.is_some_and(|s| s[i].is_finite() && s[i] != s[i - 1]) {
-                continue;
+            assert_eq!(len, segments.len());
+            for i in 1..len {
+                let seg = segments[i];
+                if seg.is_finite() && seg != segments[i - 1] {
+                    continue;
+                }
+                self.step((x[i] - x[i - 1]) / 3600., current[i], power[i], 2.);
             }
-            self.step((x[i] - x[i - 1]) / 3600., current[i], power[i], 2.);
+        } else {
+            for i in 1..len {
+                self.step((x[i] - x[i - 1]) / 3600., current[i], power[i], 2.);
+            }
         }
     }
 }
@@ -291,6 +300,7 @@ struct Block {
     signals: Signals,
     tiles: Vec<Tile>,
     groups: Vec<Peaks>,
+    peaks: Peaks,
     missing: [bool; CHANNELS],
 }
 
@@ -305,8 +315,25 @@ impl Block {
             signals: Signals::default(),
             tiles: Vec::with_capacity(PAGE / TILE),
             groups: Vec::with_capacity(PAGE / GROUP),
+            peaks: Peaks::default(),
             missing: [false; CHANNELS],
         }
+    }
+
+    fn finalize_peaks(&mut self) {
+        let mut peaks = Peaks::default();
+        for group in &self.groups {
+            for ch in 0..CHANNELS {
+                peaks.extend(
+                    ch,
+                    group.low[ch],
+                    group.high[ch],
+                    group.min[ch],
+                    group.max[ch],
+                );
+            }
+        }
+        self.peaks = peaks;
     }
 
     fn push(&mut self, p: Point) {
@@ -353,6 +380,42 @@ impl Block {
     }
 }
 
+#[derive(Clone)]
+struct TailChunk {
+    points: Vec<Point>,
+    peaks: Peaks,
+    valid: [u32; CHANNELS],
+    missing: [bool; CHANNELS],
+}
+
+impl TailChunk {
+    fn new() -> Self {
+        Self {
+            points: Vec::with_capacity(TILE),
+            peaks: Peaks::default(),
+            valid: [0; CHANNELS],
+            missing: [false; CHANNELS],
+        }
+    }
+
+    fn push(&mut self, p: Point) {
+        let i = self.points.len();
+        self.points.push(p);
+        for (ch, v) in p.values.into_iter().enumerate() {
+            if v.is_finite() {
+                self.peaks.extend(ch, v, v, i as u16, i as u16);
+                self.valid[ch] |= 1 << i;
+            } else {
+                self.missing[ch] = true;
+            }
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.points.capacity() * size_of::<Point>() + size_of::<Self>()
+    }
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Source {
     pub software: String,
@@ -362,7 +425,13 @@ pub struct Source {
 
 #[derive(Clone, Default)]
 pub struct Recording {
-    blocks: Vec<Arc<Block>>,
+    // Arc-wrapped spine makes Recording::clone() O(1) (~3 ns) at 400k-3.6M+ pts.
+    blocks: Arc<Vec<Arc<Block>>>,
+    // Level-2 extrema summary: 1 Peaks entry per SUPER_BLOCKS (16,384 samples).
+    super_peaks: Arc<Vec<Peaks>>,
+    // Partial tail page stored as TILE-sized (32-point) chunks so live 1000 Hz
+    // snapshots never trigger 176 KiB COW clones of an open 2048-point Block.
+    tail: Arc<Vec<Arc<TailChunk>>>,
     len: usize,
     pub summary: Summary,
     pub markers: Arc<BTreeMap<usize, String>>,
@@ -386,7 +455,8 @@ impl Recording {
     }
 
     pub fn buffer_bytes(&self) -> usize {
-        self.blocks
+        let block_bytes: usize = self
+            .blocks
             .iter()
             .map(|b| {
                 b.x.capacity() * size_of::<f64>()
@@ -398,22 +468,37 @@ impl Recording {
                     + b.tiles.capacity() * size_of::<Tile>()
                     + b.groups.capacity() * size_of::<Peaks>()
             })
-            .sum()
+            .sum();
+        let tail_bytes: usize = self.tail.iter().map(|c| c.bytes()).sum();
+        block_bytes + tail_bytes + self.super_peaks.capacity() * size_of::<Peaks>()
     }
 
     pub fn at(&self, index: usize) -> Point {
-        self.blocks[index / PAGE].at(index % PAGE)
+        let page = index / PAGE;
+        if page < self.blocks.len() {
+            self.blocks[page].at(index % PAGE)
+        } else {
+            let off = index - self.blocks.len() * PAGE;
+            self.tail[off / TILE].points[off % TILE]
+        }
     }
 
     pub fn x(&self, index: usize) -> f64 {
-        self.blocks[index / PAGE].x[index % PAGE]
+        let page = index / PAGE;
+        if page < self.blocks.len() {
+            self.blocks[page].x[index % PAGE]
+        } else {
+            let off = index - self.blocks.len() * PAGE;
+            self.tail[off / TILE].points[off % TILE].x
+        }
     }
 
     pub fn last_x(&self) -> f64 {
-        self.blocks
+        self.tail
             .last()
-            .and_then(|block| block.x.last())
-            .copied()
+            .and_then(|chunk| chunk.points.last())
+            .map(|p| p.x)
+            .or_else(|| self.blocks.last().and_then(|block| block.x.last()).copied())
             .unwrap_or(0.)
     }
 
@@ -429,33 +514,81 @@ impl Recording {
             self.nominal_ms = p.interval_ms;
         }
         if i > 0 {
-            let previous = self.blocks.last().unwrap();
-            self.summary
-                .energy
-                .add_point(self.last_x(), previous.segment.get((i - 1) % PAGE), p);
+            let (prev_x, prev_seg) = if let Some(chunk) = self.tail.last() {
+                let last = chunk.points.last().unwrap();
+                (last.x, last.segment)
+            } else {
+                let prev = self.blocks.last().unwrap();
+                (prev.x[PAGE - 1], prev.segment.get(PAGE - 1))
+            };
+            self.summary.energy.add_point(prev_x, prev_seg, p);
         }
         for (stats, value) in self.summary.signals.iter_mut().zip(p.values) {
             stats.add(value);
         }
         self.has_segments |= p.segment.is_finite();
         self.has_magnitude |= p.magnitude.is_finite();
-        if i.is_multiple_of(PAGE) {
-            self.blocks.push(Arc::new(Block::new()));
+        let tail_len = i - self.blocks.len() * PAGE;
+        let tail = Arc::make_mut(&mut self.tail);
+        if tail_len.is_multiple_of(TILE) {
+            tail.push(Arc::new(TailChunk::new()));
         }
-        Arc::make_mut(self.blocks.last_mut().unwrap()).push(p);
+        Arc::make_mut(tail.last_mut().unwrap()).push(p);
         self.len += 1;
+        if self.len.is_multiple_of(PAGE) {
+            let mut block = Block::new();
+            for chunk in tail.drain(..) {
+                for &pt in &chunk.points {
+                    block.push(pt);
+                }
+            }
+            block.finalize_peaks();
+            let blocks = Arc::make_mut(&mut self.blocks);
+            blocks.push(Arc::new(block));
+            if blocks.len().is_multiple_of(SUPER_BLOCKS) {
+                let start_block = blocks.len() - SUPER_BLOCKS;
+                let mut super_peak = Peaks::default();
+                for (offset, b) in blocks[start_block..].iter().enumerate() {
+                    let base = (offset * PAGE) as u16;
+                    let bp = &b.peaks;
+                    for ch in 0..CHANNELS {
+                        super_peak.extend(
+                            ch,
+                            bp.low[ch],
+                            bp.high[ch],
+                            base + bp.min[ch],
+                            base + bp.max[ch],
+                        );
+                    }
+                }
+                Arc::make_mut(&mut self.super_peaks).push(super_peak);
+            }
+        }
     }
 
     fn partition(&self, predicate: impl Fn(f64) -> bool) -> usize {
         let block = self
             .blocks
             .partition_point(|page| predicate(*page.x.last().unwrap()));
-        self.blocks.get(block).map_or(self.len, |b| {
-            block * PAGE + b.x.partition_point(|v| predicate(*v))
+        if let Some(b) = self.blocks.get(block) {
+            return block * PAGE + b.x.partition_point(|v| predicate(*v));
+        }
+        let base = self.blocks.len() * PAGE;
+        let chunk = self
+            .tail
+            .partition_point(|c| predicate(c.points.last().unwrap().x));
+        self.tail.get(chunk).map_or(self.len, |c| {
+            base + chunk * TILE + c.points.partition_point(|p| predicate(p.x))
         })
     }
 
     pub fn window(&self, start: f64, end: f64) -> Range<usize> {
+        if self.is_empty() {
+            return 0..0;
+        }
+        if start <= self.x(0) && end >= self.last_x() {
+            return 0..self.len;
+        }
         let from = self.partition(|x| x < start);
         from..self.partition(|x| x <= end).max(from)
     }
@@ -483,16 +616,83 @@ impl Recording {
             return self.summary.readings();
         }
         let mut result = Summary::default();
+        let blocks_end = self.blocks.len() * PAGE;
         let mut start = range.start;
-        while start < range.end {
+        let block_stop = range.end.min(blocks_end);
+        while start < block_stop {
             let page = &self.blocks[start / PAGE];
             let a = start % PAGE;
-            let end = range.end.min(start - a + PAGE);
+            let end = block_stop.min(start - a + PAGE);
             let b = end - start + a;
-            // Independent accumulators keep the original f64 addition order per signal.
-            for i in a..b {
-                for (stat, column) in result.signals.iter_mut().zip(&page.signals.columns) {
-                    stat.add(column.get(i));
+            // Interleave all 4 signals per sample so the CPU executes all four
+            // serial f64 sum dependency chains in parallel (4-way ILP) while
+            // keeping the exact original addition order per signal.
+            let c0 = &page.signals.columns[0];
+            let c1 = &page.signals.columns[1];
+            let c2 = &page.signals.columns[2];
+            let c3 = &page.signals.columns[3];
+            if !c0.data.is_empty()
+                && !c1.data.is_empty()
+                && !c2.data.is_empty()
+                && !c3.data.is_empty()
+            {
+                let (s0, s1, s2, s3) = (
+                    &c0.data[a..b],
+                    &c1.data[a..b],
+                    &c2.data[a..b],
+                    &c3.data[a..b],
+                );
+                let [r0, r1, r2, r3] = &mut result.signals;
+                if !page.missing[0] && !page.missing[1] && !page.missing[2] && !page.missing[3] {
+                    for i in 0..s0.len() {
+                        let (v0, v1, v2, v3) = (s0[i], s1[i], s2[i], s3[i]);
+                        if v0 < r0.min {
+                            r0.min = v0;
+                        }
+                        if v0 > r0.max {
+                            r0.max = v0;
+                        }
+                        r0.sum += v0;
+                        if v1 < r1.min {
+                            r1.min = v1;
+                        }
+                        if v1 > r1.max {
+                            r1.max = v1;
+                        }
+                        r1.sum += v1;
+                        if v2 < r2.min {
+                            r2.min = v2;
+                        }
+                        if v2 > r2.max {
+                            r2.max = v2;
+                        }
+                        r2.sum += v2;
+                        if v3 < r3.min {
+                            r3.min = v3;
+                        }
+                        if v3 > r3.max {
+                            r3.max = v3;
+                        }
+                        r3.sum += v3;
+                    }
+                    let n = s0.len();
+                    r0.count += n;
+                    r1.count += n;
+                    r2.count += n;
+                    r3.count += n;
+                } else {
+                    for i in 0..s0.len() {
+                        r0.add(s0[i]);
+                        r1.add(s1[i]);
+                        r2.add(s2[i]);
+                        r3.add(s3[i]);
+                    }
+                }
+            } else {
+                for i in a..b {
+                    for (stat, column) in result.signals.iter_mut().zip(&page.signals.columns) {
+                        stat.add(column.get(i));
+                    }
                 }
             }
             let current = &page.signals.columns[1];
@@ -531,6 +731,26 @@ impl Recording {
                 }
             }
             start = end;
+        }
+        if start < range.end {
+            let mut prev = (start > range.start).then(|| self.at(start - 1));
+            while start < range.end {
+                let off = start - blocks_end;
+                let chunk_idx = off / TILE;
+                let chunk_base = blocks_end + chunk_idx * TILE;
+                let chunk = &self.tail[chunk_idx];
+                let end = range.end.min(chunk_base + chunk.points.len());
+                for &p in &chunk.points[start - chunk_base..end - chunk_base] {
+                    for ch in 0..4 {
+                        result.signals[ch].add(p.values[ch]);
+                    }
+                    if let Some(before) = prev {
+                        result.energy.add_point(before.x, before.segment, p);
+                    }
+                    prev = Some(p);
+                }
+                start = end;
+            }
         }
         result
     }

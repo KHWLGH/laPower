@@ -172,8 +172,8 @@ impl Desktop {
                 "",
                 enabled(next != value, Kind::Flat),
             )
-            .w(s.p(24.))
-            .h(s.p(24.))
+            .w(s.p(28.))
+            .h(s.p(28.))
             .px_0()
             .when(next != value, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| {
@@ -230,13 +230,13 @@ impl Desktop {
         let s = self.skin;
         let stacked = self.size.width < 640.;
         let samples = [
-            ("12.345", ["11.98", "12.21", "12.41"]),
-            ("2.500", ["0.42", "1.96", "2.68"]),
-            ("30.86", ["5.03", "23.93", "33.12"]),
+            ("12.345", ["11.98", "12.21", "12.41"], 0.85_f32, 0.53_f32),
+            ("2.500", ["0.42", "1.96", "2.68"], 0.92_f32, 0.68_f32),
+            ("30.86", ["5.03", "23.93", "33.12"], 0.92_f32, 0.67_f32),
         ];
         let stat_keys = ["minimum", "average", "maximum"];
         let mut columns = div().flex().w_full().when(stacked, |b| b.flex_col());
-        for (i, (value, stats)) in samples.into_iter().enumerate() {
+        for (i, (value, stats, level, avg_mark)) in samples.into_iter().enumerate() {
             if i > 0 {
                 columns = columns.child(if stacked {
                     div().flex_none().h(px(1.)).w_full().my(s.p(9.)).bg(s.grid)
@@ -268,11 +268,34 @@ impl Desktop {
                         ),
                 );
             }
+            let meter = div()
+                .relative()
+                .w_full()
+                .h(s.p(3.))
+                .rounded_full()
+                .bg(if s.dark { s.surface } else { s.hover })
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(level))
+                        .rounded_full()
+                        .bg(accent.opacity(0.85)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(avg_mark))
+                        .top(-s.p(1.))
+                        .w(px(1.5))
+                        .h(s.p(5.))
+                        .rounded_full()
+                        .bg(s.ink.opacity(0.45)),
+                );
             columns = columns.child(
                 col()
                     .flex_1()
                     .min_w_0()
-                    .gap(s.p(4.))
+                    .gap(s.p(5.))
                     .child(
                         row().gap(s.p(6.)).child(s.dot(accent)).child(
                             div()
@@ -297,14 +320,15 @@ impl Desktop {
                             )
                             .child(
                                 div()
-                                    .text_size(s.p(11.5))
+                                    .text_size(s.p(12.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(s.muted)
+                                    .text_color(accent)
                                     .pb(s.p(1.5))
                                     .child(UNITS[i]),
                             ),
                     )
-                    .child(div().pt(s.p(2.)).child(inline_stats)),
+                    .child(meter)
+                    .child(inline_stats),
             );
         }
         div().flex_none().px(s.p(14.)).py(s.p(12.)).child(
@@ -947,9 +971,8 @@ impl Desktop {
                     .when(vertical, |b| b.w_full().justify_start())
                     .when(!vertical, |b| b.justify_center())
                     .when(selected, |b| b.bg(active_bg))
-                    .when(!selected, |b| {
-                        b.hover(move |b| b.bg(s.hover.opacity(0.65)).text_color(s.ink))
-                    })
+                    .hover(move |b| b.bg(s.hover).text_color(s.ink))
+                    .active(|b| b.opacity(0.76))
                     .focus_visible(move |b| b.bg(s.tint).text_color(s.hot))
                     .child(s.icon(SECTION_ICONS[i], 14.).text_color(if selected {
                         s.ink

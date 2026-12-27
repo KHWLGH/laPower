@@ -7,15 +7,6 @@ use km003c::{types::DetectionState, TriggerPdo};
 use protocol::detection;
 use std::path::Path;
 
-fn trim_metric(value: f64, decimals: usize) -> String {
-    let text = format!("{value:.decimals$}");
-    if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        text
-    }
-}
-
 fn parameters(pdo: &TriggerPdo) -> [String; 5] {
     let current = pdo.cur_ma.filter(|&v| v > 0 && pdo.kind != "battery");
     let amps = current
@@ -25,11 +16,11 @@ fn parameters(pdo: &TriggerPdo) -> [String; 5] {
             } else {
                 ""
             };
-            format!("{} A{suffix}", trim_metric(value as f64 / 1000., 3))
+            format!("{:.2} A{suffix}", value as f64 / 1000.)
         })
         .unwrap_or_else(|| "—".into());
     let watts = if let Some(w) = pdo.max_power_mw.filter(|&w| w > 0) {
-        format!("{} W", trim_metric(w as f64 / 1000., 3))
+        format!("{:.2} W", w as f64 / 1000.)
     } else if let Some(ma) = current.filter(|_| {
         pdo.volt_max_mv > 0
             && matches!(
@@ -37,10 +28,7 @@ fn parameters(pdo: &TriggerPdo) -> [String; 5] {
                 "fixed" | "epr_fixed" | "pps" | "variable" | "spr_avs"
             )
     }) {
-        format!(
-            "{} W*",
-            trim_metric(pdo.volt_max_mv as f64 * ma as f64 / 1e6, 2)
-        )
+        format!("{:.2} W*", pdo.volt_max_mv as f64 * ma as f64 / 1e6)
     } else {
         "—".into()
     };
@@ -88,7 +76,7 @@ pub(in crate::desktop) fn save(
         };
         context.push_str(&format!("   ·   {}", t(key)));
         if let Some(mv) = reset.measured_mv {
-            context.push_str(&format!(" ({} V)", trim_metric(mv as f64 / 1000., 3)));
+            context.push_str(&format!(" ({:.2} V)", mv as f64 / 1000.));
         }
     }
     let results = report

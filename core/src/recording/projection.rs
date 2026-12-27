@@ -3,7 +3,7 @@
 // For original project contributions; see COPYRIGHT.
 //! Time-domain M4. A vertex always refers to a real source sample.
 //! Keep both endpoints and the earliest extrema in ascending source order.
-use super::{Recording, CHANNELS, GROUP, PAGE, TILE};
+use super::{Recording, CHANNELS, GROUP, PAGE, SUPER_SPAN, TILE};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
@@ -53,58 +53,140 @@ impl Recording {
         if from >= limit {
             return limit;
         }
-        let mut block_idx = from / PAGE;
-        let limit_block = (limit - 1) / PAGE;
-        let block = &self.blocks[block_idx];
-        let local_start = from % PAGE;
-        let local_end = if block_idx == limit_block {
-            limit - block_idx * PAGE
-        } else {
-            block.x.len()
-        };
-        if block.x[local_end - 1] >= cut {
-            return from + block.x[local_start..local_end].partition_point(|&v| v < cut);
+        let blocks_end = self.blocks.len() * PAGE;
+        if from < blocks_end {
+            let b_limit = limit.min(blocks_end);
+            let mut block_idx = from / PAGE;
+            let limit_block = (b_limit - 1) / PAGE;
+            let block = &self.blocks[block_idx];
+            let local_start = from % PAGE;
+            let local_end = if block_idx == limit_block {
+                b_limit - block_idx * PAGE
+            } else {
+                block.x.len()
+            };
+            if block.x[local_end - 1] >= cut {
+                return from + block.x[local_start..local_end].partition_point(|&v| v < cut);
+            }
+            if block_idx < limit_block {
+                block_idx += 1;
+                let next = &self.blocks[block_idx];
+                let next_end = if block_idx == limit_block {
+                    b_limit - block_idx * PAGE
+                } else {
+                    next.x.len()
+                };
+                if next.x[next_end - 1] >= cut {
+                    return block_idx * PAGE + next.x[..next_end].partition_point(|&v| v < cut);
+                }
+                if block_idx < limit_block {
+                    let search = &self.blocks[block_idx + 1..=limit_block];
+                    let rel = search.partition_point(|page| *page.x.last().unwrap() < cut);
+                    let target_block = block_idx + 1 + rel;
+                    if target_block <= limit_block {
+                        let target = &self.blocks[target_block];
+                        let target_end = if target_block == limit_block {
+                            b_limit - target_block * PAGE
+                        } else {
+                            target.x.len()
+                        };
+                        return target_block * PAGE
+                            + target.x[..target_end].partition_point(|&v| v < cut);
+                    }
+                }
+            }
+            if limit <= blocks_end {
+                return limit;
+            }
         }
-        if block_idx == limit_block {
+        let tail_from = from.saturating_sub(blocks_end);
+        let tail_limit = limit - blocks_end;
+        let mut chunk_idx = tail_from / TILE;
+        let limit_chunk = (tail_limit - 1) / TILE;
+        let chunk = &self.tail[chunk_idx];
+        let local_start = tail_from % TILE;
+        let local_end = if chunk_idx == limit_chunk {
+            tail_limit - chunk_idx * TILE
+        } else {
+            chunk.points.len()
+        };
+        if chunk.points[local_end - 1].x >= cut {
+            return blocks_end
+                + tail_from
+                + chunk.points[local_start..local_end].partition_point(|p| p.x < cut);
+        }
+        if chunk_idx == limit_chunk {
             return limit;
         }
-        block_idx += 1;
-        let next = &self.blocks[block_idx];
-        let next_end = if block_idx == limit_block {
-            limit - block_idx * PAGE
+        chunk_idx += 1;
+        let next = &self.tail[chunk_idx];
+        let next_end = if chunk_idx == limit_chunk {
+            tail_limit - chunk_idx * TILE
         } else {
-            next.x.len()
+            next.points.len()
         };
-        if next.x[next_end - 1] >= cut {
-            return block_idx * PAGE + next.x[..next_end].partition_point(|&v| v < cut);
+        if next.points[next_end - 1].x >= cut {
+            return blocks_end
+                + chunk_idx * TILE
+                + next.points[..next_end].partition_point(|p| p.x < cut);
         }
-        if block_idx == limit_block {
+        if chunk_idx == limit_chunk {
             return limit;
         }
-        let search = &self.blocks[block_idx + 1..=limit_block];
-        let rel = search.partition_point(|page| *page.x.last().unwrap() < cut);
-        let target_block = block_idx + 1 + rel;
-        if target_block > limit_block {
+        let search = &self.tail[chunk_idx + 1..=limit_chunk];
+        let rel = search.partition_point(|c| c.points.last().unwrap().x < cut);
+        let target_chunk = chunk_idx + 1 + rel;
+        if target_chunk > limit_chunk {
             return limit;
         }
-        let target = &self.blocks[target_block];
-        let target_end = if target_block == limit_block {
-            limit - target_block * PAGE
+        let target = &self.tail[target_chunk];
+        let target_end = if target_chunk == limit_chunk {
+            tail_limit - target_chunk * TILE
         } else {
-            target.x.len()
+            target.points.len()
         };
-        target_block * PAGE + target.x[..target_end].partition_point(|&v| v < cut)
+        blocks_end
+            + target_chunk * TILE
+            + target.points[..target_end].partition_point(|p| p.x < cut)
     }
 
     fn extrema(&self, ch: usize, range: Range<usize>) -> Extrema {
         let mut result = Extrema::empty(range.start);
+        let blocks_end = self.blocks.len() * PAGE;
         let mut start = range.start;
-        while start < range.end {
+        let block_stop = range.end.min(blocks_end);
+        while start < block_stop {
+            if start.is_multiple_of(SUPER_SPAN) && start + SUPER_SPAN <= block_stop {
+                let sp = &self.super_peaks[start / SUPER_SPAN];
+                let low = sp.low[ch];
+                if low < result.low.0 {
+                    result.low = (low, start + sp.min[ch] as usize);
+                }
+                let high = sp.high[ch];
+                if high > result.high.0 {
+                    result.high = (high, start + sp.max[ch] as usize);
+                }
+                start += SUPER_SPAN;
+                continue;
+            }
             let page_idx = start / PAGE;
             let base = page_idx * PAGE;
             let block = &self.blocks[page_idx];
+            let end = block_stop.min(base + PAGE);
+            if start == base && end == base + PAGE {
+                let peaks = &block.peaks;
+                let low = peaks.low[ch];
+                if low < result.low.0 {
+                    result.low = (low, base + peaks.min[ch] as usize);
+                }
+                let high = peaks.high[ch];
+                if high > result.high.0 {
+                    result.high = (high, base + peaks.max[ch] as usize);
+                }
+                start = end;
+                continue;
+            }
             let col = &block.signals.columns[ch];
-            let end = range.end.min(base + PAGE);
             if col.data.is_empty() {
                 result.accept(col.constant, start);
             } else {
@@ -121,16 +203,9 @@ impl Recording {
                         }
                     }
                     let mut i = edge;
-                    while i + TILE <= end {
-                        let peaks = if i.is_multiple_of(GROUP) && i + GROUP <= end {
-                            let group = &block.groups[(i - base) / GROUP];
-                            i += GROUP;
-                            group
-                        } else {
-                            let tile = &block.tiles[(i - base) / TILE];
-                            i += TILE;
-                            &tile.peaks
-                        };
+                    let group_start = i.next_multiple_of(GROUP).min(end);
+                    while i + TILE <= group_start {
+                        let peaks = &block.tiles[(i - base) / TILE].peaks;
                         let low = peaks.low[ch];
                         if low < result.low.0 {
                             result.low = (low, base + peaks.min[ch] as usize);
@@ -139,6 +214,31 @@ impl Recording {
                         if high > result.high.0 {
                             result.high = (high, base + peaks.max[ch] as usize);
                         }
+                        i += TILE;
+                    }
+                    while i + GROUP <= end {
+                        let peaks = &block.groups[(i - base) / GROUP];
+                        let low = peaks.low[ch];
+                        if low < result.low.0 {
+                            result.low = (low, base + peaks.min[ch] as usize);
+                        }
+                        let high = peaks.high[ch];
+                        if high > result.high.0 {
+                            result.high = (high, base + peaks.max[ch] as usize);
+                        }
+                        i += GROUP;
+                    }
+                    while i + TILE <= end {
+                        let peaks = &block.tiles[(i - base) / TILE].peaks;
+                        let low = peaks.low[ch];
+                        if low < result.low.0 {
+                            result.low = (low, base + peaks.min[ch] as usize);
+                        }
+                        let high = peaks.high[ch];
+                        if high > result.high.0 {
+                            result.high = (high, base + peaks.max[ch] as usize);
+                        }
+                        i += TILE;
                     }
                     if i < end {
                         for (offset, &v) in data[i - base..end - base].iter().enumerate() {
@@ -149,16 +249,43 @@ impl Recording {
             }
             start = end;
         }
+        while start < range.end {
+            let off = start - blocks_end;
+            let chunk_idx = off / TILE;
+            let chunk_base = blocks_end + chunk_idx * TILE;
+            let chunk = &self.tail[chunk_idx];
+            let end = range.end.min(chunk_base + chunk.points.len());
+            if start == chunk_base && end == chunk_base + chunk.points.len() {
+                let low = chunk.peaks.low[ch];
+                if low < result.low.0 {
+                    result.low = (low, chunk_base + chunk.peaks.min[ch] as usize);
+                }
+                let high = chunk.peaks.high[ch];
+                if high > result.high.0 {
+                    result.high = (high, chunk_base + chunk.peaks.max[ch] as usize);
+                }
+            } else {
+                for (offset, p) in chunk.points[start - chunk_base..end - chunk_base]
+                    .iter()
+                    .enumerate()
+                {
+                    result.accept(p.values[ch], start + offset);
+                }
+            }
+            start = end;
+        }
         result
     }
 
     #[inline]
     fn finite_between(&self, ch: usize, mut start: usize, end: usize) -> bool {
-        while start < end {
+        let blocks_end = self.blocks.len() * PAGE;
+        let block_stop = end.min(blocks_end);
+        while start < block_stop {
             let page_idx = start / PAGE;
             let base = page_idx * PAGE;
             let block = &self.blocks[page_idx];
-            let page_end = end.min(base + PAGE);
+            let page_end = block_stop.min(base + PAGE);
             if !block.missing[ch] {
                 start = page_end;
                 continue;
@@ -189,6 +316,24 @@ impl Recording {
                 }
             }
             start = page_end;
+        }
+        while start < end {
+            let off = start - blocks_end;
+            let chunk_idx = off / TILE;
+            let chunk_base = blocks_end + chunk_idx * TILE;
+            let chunk = &self.tail[chunk_idx];
+            let chunk_end = end.min(chunk_base + chunk.points.len());
+            if !chunk.missing[ch] {
+                start = chunk_end;
+                continue;
+            }
+            let local = start - chunk_base;
+            let count = chunk_end - start;
+            let mask = (u32::MAX >> (TILE - count)) << local;
+            if chunk.valid[ch] & mask != mask {
+                return false;
+            }
+            start = chunk_end;
         }
         true
     }
@@ -305,16 +450,23 @@ impl Projection {
 
 #[inline]
 fn append(line: &mut Vec<Vertex>, data: &Recording, ch: usize, index: usize) {
-    let block = &data.blocks[index / PAGE];
-    let i = index % PAGE;
-    let y = block.signals.columns[ch].get(i);
+    let blocks_end = data.blocks.len() * PAGE;
+    let (x, y) = if index < blocks_end {
+        let block = &data.blocks[index / PAGE];
+        let i = index % PAGE;
+        (block.x[i], block.signals.columns[ch].get(i))
+    } else {
+        let off = index - blocks_end;
+        let p = &data.tail[off / TILE].points[off % TILE];
+        (p.x, p.values[ch])
+    };
     let connect = y.is_finite()
         && line.last().is_some_and(|last| {
             last.y.is_finite() && data.finite_between(ch, last.index + 1, index)
         });
     line.push(Vertex {
         index,
-        x: block.x[i],
+        x,
         y,
         connect,
     });

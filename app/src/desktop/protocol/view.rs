@@ -168,6 +168,9 @@ impl Desktop {
         };
         self.skin
             .button(key, "", self.t(label), enabled(ready, kind))
+            .when(!ready && kind == Kind::Plain, |b| {
+                b.bg(self.skin.bg).border_color(self.skin.grid)
+            })
             .tooltip(shell::tip(self.t(hint)))
             .when(ready, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| this.command(command.clone(), cx)))
@@ -230,10 +233,10 @@ impl Desktop {
                 Command::PdmOpen {
                     config: Some(config.clone()),
                 },
-                Kind::Flat,
+                Kind::Plain,
                 cx,
             ))
-            .child(self.command_button("closePdm", Command::PdmClose, Kind::Flat, cx))
+            .child(self.command_button("closePdm", Command::PdmClose, Kind::Plain, cx))
             .child(self.command_button(
                 "apply",
                 Command::PdmSet {
@@ -241,7 +244,7 @@ impl Desktop {
                     em: config.em,
                     sink: config.sink,
                 },
-                Kind::Flat,
+                Kind::Plain,
                 cx,
             ));
 
@@ -367,21 +370,16 @@ impl Desktop {
             .child(s.label(self.t(label)).text_size(s.p(11.5)))
             .child(
                 row()
-                    .relative()
                     .flex_none()
+                    .gap(s.p(5.))
                     .child(self.field(id, initial.to_string(), "", width, cx))
                     .when(!unit.is_empty(), |b| {
                         b.child(
                             div()
-                                .absolute()
-                                .right(s.p(8.))
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
+                                .flex_none()
                                 .font_family(self.mono())
-                                .text_size(s.p(11.))
-                                .text_color(s.faint)
+                                .text_size(s.p(11.5))
+                                .text_color(s.muted)
                                 .child(unit),
                         )
                     }),
@@ -395,28 +393,33 @@ impl Desktop {
             .child(s.label(self.t(label)).text_size(s.p(11.5)))
             .child(
                 row()
-                    .id("fixed-voltage")
                     .flex_none()
-                    .w(s.p(width))
-                    .h(s.p(28.))
-                    .px(s.p(8.))
-                    .rounded(s.p(5.))
-                    .bg(s.bg)
-                    .border_1()
-                    .border_color(s.line)
-                    .tooltip(shell::tip(self.t("triggerFixedVoltage")))
+                    .gap(s.p(5.))
                     .child(
-                        self.num(value.to_string())
-                            .text_size(s.p(12.5))
-                            .text_color(s.muted),
+                        row()
+                            .id("fixed-voltage")
+                            .flex_none()
+                            .w(s.p(width))
+                            .h(s.p(28.))
+                            .px(s.p(8.))
+                            .rounded(s.p(5.))
+                            .bg(s.bg)
+                            .border_1()
+                            .border_color(s.line)
+                            .tooltip(shell::tip(self.t("triggerFixedVoltage")))
+                            .child(
+                                self.num(value.to_string())
+                                    .text_size(s.p(12.5))
+                                    .text_color(s.muted),
+                            ),
                     )
-                    .child(spacer())
                     .when(!unit.is_empty(), |b| {
                         b.child(
                             div()
+                                .flex_none()
                                 .font_family(self.mono())
-                                .text_size(s.p(11.))
-                                .text_color(s.faint)
+                                .text_size(s.p(11.5))
+                                .text_color(s.muted)
                                 .child(unit),
                         )
                     }),
@@ -454,7 +457,7 @@ impl Desktop {
         let mode = self.protocol.mode();
         let ready = self.control_ready(true);
         let compact_fields = self.protocol_pane_width() < 640.;
-        let field_w = if compact_fields { 96. } else { 114. };
+        let field_w = if compact_fields { 78. } else { 96. };
         let pos_w = if compact_fields { 52. } else { 60. };
 
         let fixed = self
@@ -595,14 +598,14 @@ impl Desktop {
                     .child(
                         row()
                             .reveal_on_tab(&self.protocol.controls_scroll)
-                            .gap(s.p(4.))
+                            .gap(s.p(6.))
                             .child(s.heading(self.t("voltageTrigger")))
                             .child(spacer())
-                            .child(self.command_button("readPdo", Command::PdPdo, Kind::Flat, cx))
+                            .child(self.command_button("readPdo", Command::PdPdo, Kind::Plain, cx))
                             .child(self.command_button(
                                 "protocolReset",
                                 Command::Reset,
-                                Kind::Flat,
+                                Kind::Plain,
                                 cx,
                             )),
                     )
@@ -674,7 +677,7 @@ impl Desktop {
                 b.focusable()
                     .tab_stop(true)
                     .focus_visible(move |b| b.bg(s.hover))
-                    .when(!selected, |b| b.hover(move |b| b.bg(s.hover.opacity(0.65))))
+                    .hover(move |b| b.bg(s.hover))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.fill_pdo(index, cx)))
             })

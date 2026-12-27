@@ -317,7 +317,7 @@ pub fn parse_put_data(bytes: &[u8]) -> Result<DataResponse> {
                 let count = packet.payload.len() / queue::SAMPLE_SIZE;
                 if let Ok(parsed) = queue::parse_samples(&packet.payload, count) {
                     // A malformed queue packet must not turn into a partial recording.
-                    queue = parsed;
+                    queue.extend(parsed);
                 }
             }
             _ => {}
@@ -474,6 +474,36 @@ mod tests {
         assert_eq!(parsed.queue.len(), 2);
         assert_eq!(parsed.queue[1].sequence, 101);
         assert_eq!(parsed.queue[1].ibus_ua, -500_000);
+    }
+
+    #[test]
+    fn parse_put_data_accumulates_multiple_queue_packets() {
+        let mut packet = vec![0x41, 2, 0, 0];
+        let push_chunk = |packet: &mut Vec<u8>, next: bool, seqs: &[u16]| {
+            packet.extend_from_slice(
+                &ExtHeader {
+                    attribute: ADC_QUEUE_ATTR,
+                    next,
+                    chunk: seqs.len() as u8,
+                    size: queue::SAMPLE_SIZE as u16,
+                }
+                .encode(),
+            );
+            for &seq in seqs {
+                packet.extend_from_slice(&seq.to_le_bytes());
+                packet.extend_from_slice(&0x3Cu16.to_le_bytes());
+                packet.extend_from_slice(&5_000_000i32.to_le_bytes());
+                packet.extend_from_slice(&1_000_000i32.to_le_bytes());
+                packet.extend_from_slice(&[0u8; 8]);
+            }
+        };
+        push_chunk(&mut packet, true, &[10, 11]);
+        push_chunk(&mut packet, false, &[12, 13, 14]);
+        let parsed = parse_put_data(&packet).unwrap();
+        assert_eq!(
+            parsed.queue.iter().map(|s| s.sequence).collect::<Vec<_>>(),
+            [10, 11, 12, 13, 14]
+        );
     }
 
     #[test]

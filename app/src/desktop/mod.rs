@@ -77,6 +77,7 @@ struct Desktop {
     live: Option<Values>,
     recording: bool,
     visible: bool,
+    hidden_update: bool,
     last_refresh: Option<Instant>,
     refresh_pending: bool,
     chart: chart::Chart,
@@ -159,16 +160,29 @@ impl Desktop {
         .detach();
         cx.observe_window_visibility(window, |this, _, window, cx| {
             this.visible = window.is_visible();
-            if this.visible && this.feed.dirty.load(Ordering::Acquire) {
+            if this.visible && (this.hidden_update || this.feed.dirty.load(Ordering::Acquire)) {
                 this.refresh_snapshot(cx);
             }
         })
         .detach();
 
         cx.spawn(async move |this, cx| {
-            while let Ok(notice) = receiver.recv().await {
+            while let Ok(first) = receiver.recv().await {
+                let mut batch = vec![first];
+                while let Ok(next) = receiver.try_recv() {
+                    if matches!(next, Notice::Refresh)
+                        && matches!(batch.last(), Some(Notice::Refresh))
+                    {
+                        continue;
+                    }
+                    batch.push(next);
+                }
                 if this
-                    .update(cx, |this, cx| this.receive(notice, cx))
+                    .update(cx, |this, cx| {
+                        for notice in batch {
+                            this.receive(notice, cx);
+                        }
+                    })
                     .is_err()
                 {
                     break;
@@ -187,6 +201,7 @@ impl Desktop {
             live: None,
             recording: false,
             visible: window.is_visible(),
+            hidden_update: false,
             last_refresh: None,
             refresh_pending: false,
             chart: Default::default(),
@@ -233,6 +248,23 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 finish(this, result, cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Background work that does not trigger a full-window repaint unless `finish` explicitly notifies.
+    fn work_quiet<R: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce() -> R + Send + 'static,
+        finish: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
+    ) {
+        let task = cx.background_spawn(async move { job() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                finish(this, result, cx);
             });
         })
         .detach();
@@ -298,7 +330,7 @@ impl Desktop {
             interval.saturating_sub(last.elapsed())
         });
         if delay.is_zero() {
-            self.refresh_snapshot(cx);
+            self.sync_snapshot(false, cx);
             return;
         }
         self.refresh_pending = true;
@@ -307,7 +339,7 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 this.refresh_pending = false;
                 if this.feed.dirty.load(Ordering::Acquire) {
-                    this.refresh_snapshot(cx);
+                    this.sync_snapshot(false, cx);
                 }
             });
         })
@@ -315,9 +347,13 @@ impl Desktop {
     }
 
     fn refresh_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.sync_snapshot(true, cx);
+    }
+
+    fn sync_snapshot(&mut self, force_notify: bool, cx: &mut Context<Self>) {
         self.last_refresh = Some(Instant::now());
         self.feed.dirty.store(false, Ordering::Release);
-        let (data, live, external, recording) = {
+        let (data, mut live, external, recording) = {
             let state = self.feed.capture.lock().unwrap();
             (
                 state.data.clone(),
@@ -326,18 +362,45 @@ impl Desktop {
                 state.recording(),
             )
         };
-        self.data = data;
-        self.live = live;
         if self.connection.temp_on && self.prefs.text("tempSource") == "external" {
-            self.live.get_or_insert([f64::NAN; 8])[3] = external.unwrap_or(f64::NAN);
+            live.get_or_insert([f64::NAN; 8])[3] = external.unwrap_or(f64::NAN);
         }
+        let data_same = self.data.len() == data.len()
+            && self.data.last_x().to_bits() == data.last_x().to_bits()
+            && self.data.summary.energy.wh.to_bits() == data.summary.energy.wh.to_bits()
+            && Arc::ptr_eq(&self.data.markers, &data.markers)
+            && self.data.source.devices == data.source.devices;
+        let live_same = match (self.live, live) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a
+                .iter()
+                .zip(b.iter())
+                .all(|(x, y)| x.to_bits() == y.to_bits()),
+            _ => false,
+        };
+        let state_same = data_same && live_same && self.recording == recording;
+        if !data_same {
+            self.data = data;
+        }
+        self.live = live;
         self.recording = recording;
-        self.chart.follow(&self.data, self.recording);
-        if self.visible && self.page == Page::Monitor {
-            self.update_range_stats(cx);
+        if !data_same || force_notify {
+            self.chart.follow(&self.data, self.recording);
+            if self.visible && self.page == Page::Monitor {
+                self.update_range_stats(cx);
+            }
+            self.spool(false, cx);
         }
-        self.spool(false, cx);
-        cx.notify();
+        if !self.visible && !force_notify {
+            if !state_same {
+                self.hidden_update = true;
+            }
+            return;
+        }
+        self.hidden_update = false;
+        if force_notify || !state_same {
+            cx.notify();
+        }
     }
 
     fn receive(&mut self, notice: Notice, cx: &mut Context<Self>) {

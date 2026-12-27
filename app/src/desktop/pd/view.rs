@@ -21,7 +21,7 @@ fn bus(event: &PdEvent) -> String {
         .ibus
         .filter(|v| v.is_finite())
         .map(|i| format!("{i:.3}A"));
-    [v, i].into_iter().flatten().collect::<Vec<_>>().join(" / ")
+    [v, i].into_iter().flatten().collect::<Vec<_>>().join("/")
 }
 
 fn bits(text: &str) -> String {
@@ -114,7 +114,6 @@ fn leaf_row(
         .border_color(s.grid)
         .when(compact_grid, |b| b.flex_1())
         .tooltip(tip(tip_text))
-        .hover(move |b| b.bg(s.hover.opacity(0.45)))
         .when(!loc.is_empty(), |b| {
             b.child(
                 div()
@@ -748,7 +747,7 @@ impl Desktop {
         }
         base.cursor_pointer()
             .bg(if selected { s.tint } else { s.panel })
-            .when(!selected, |b| b.hover(move |b| b.bg(s.hover.opacity(0.6))))
+            .when(!selected, |b| b.hover(move |b| b.bg(s.hover)))
             .child(self.pd_columns(Some((position, event))))
             .on_click(cx.listener(move |this, _, _, cx| this.select_pd(index, cx)))
     }
@@ -939,7 +938,7 @@ impl Desktop {
         let size = self.pd.body.get().size;
         let delta = event.position - start;
         self.pd.split = if self.side_pd() {
-            (split + f32::from(delta.x) / f32::from(size.width).max(1.)).clamp(0.45, 0.75)
+            (split + f32::from(delta.x) / f32::from(size.width).max(1.)).clamp(0.48, 0.75)
         } else {
             (split + f32::from(delta.y) / f32::from(size.height).max(1.)).clamp(0.25, 0.80)
         };
@@ -1021,20 +1020,32 @@ impl Desktop {
                     .child(s.scrollbar(&self.pd.scroll.0.borrow().base_handle, cx)),
             )
         };
+        let hit = s.p(if self.size.height < 480. { 6. } else { 12. });
         let splitter = row()
             .id("splitter")
             .group("splitter")
+            .relative()
             .flex_none()
             .justify_center()
             .bg(s.panel)
             .when(side, |b| {
-                b.w(px(5.)).h_full().cursor(CursorStyle::ResizeColumn)
+                b.w(hit).h_full().cursor(CursorStyle::ResizeColumn)
             })
-            .when(!side, |b| {
-                b.h(px(5.)).w_full().cursor(CursorStyle::ResizeRow)
-            })
+            .when(!side, |b| b.h(hit).w_full().cursor(CursorStyle::ResizeRow))
             .child(
-                if side { s.hairline_v() } else { s.hairline_h() }
+                div()
+                    .absolute()
+                    .when(side, |b| b.top_0().bottom_0().w(px(1.)))
+                    .when(!side, |b| b.left_0().right_0().h(px(1.)))
+                    .bg(s.line)
+                    .group_hover("splitter", move |b| b.bg(s.hot.opacity(0.45))),
+            )
+            .child(
+                div()
+                    .rounded_full()
+                    .bg(s.faint.opacity(0.55))
+                    .when(side, |b| b.w(s.p(3.)).h(s.p(38.)))
+                    .when(!side, |b| b.w(s.p(38.)).h(s.p(3.)))
                     .group_hover("splitter", move |b| b.bg(s.hot)),
             )
             .on_mouse_down(

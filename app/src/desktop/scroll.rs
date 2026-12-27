@@ -118,7 +118,7 @@ impl Skin {
                     return;
                 };
                 let hovered = hitbox.is_hovered(window);
-                let width = self.p(if hovered { 5. } else { 3. });
+                let width = self.p(if hovered { 6. } else { 4. });
                 let thumb = Bounds::new(
                     point(hitbox.bounds.center().x - width * 0.5, top),
                     size(width, length),

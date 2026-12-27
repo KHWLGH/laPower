@@ -4,9 +4,18 @@
 use super::*;
 use km003c::types::PdVersionBasis;
 
-const ORDER: [&str; 16] = [
-    "pd", "bc", "apple", "ufcs", "qc", "qc3", "vfcp", "fcp", "scp", "afc", "sfcp", "tfcp", "vooc",
-    "svooc", "pe1", "pe2",
+const GROUPS: [(&str, &[&str]); 3] = [
+    ("triggerGroupPd", &["pd"]),
+    (
+        "triggerGroupStandard",
+        &["bc", "apple", "ufcs", "qc", "qc3"],
+    ),
+    (
+        "triggerGroupVendor",
+        &[
+            "vfcp", "fcp", "scp", "afc", "sfcp", "tfcp", "vooc", "svooc", "pe1", "pe2",
+        ],
+    ),
 ];
 
 pub(in crate::desktop) fn range(min: u32, max: u32) -> String {
@@ -356,37 +365,22 @@ impl Desktop {
         })
     }
 
-    /// Quiet borderless compact item for unsupported / not-checked protocols.
+    /// Quiet borderless compact item for unsupported / not-checked protocols:
+    /// static read-only label paired with an explicit evidence disclosure button.
     fn muted_protocol_item(
         &self,
         index: usize,
         result: &ProtocolDetection,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
         let s = self.skin;
         let expanded = self.protocol.evidence == Some(index);
         row()
-            .id(("evidence", index))
             .flex_none()
             .h(s.p(26.))
-            .px(s.p(8.))
-            .gap(s.p(6.))
-            .rounded(s.p(5.))
-            .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
-            .when(expanded, |b| b.bg(s.hover))
-            .when(!expanded, |b| b.hover(move |b| b.bg(s.hover.opacity(0.65))))
-            .focus_visible(move |b| b.bg(s.hover))
-            .tooltip(shell::tip(format!(
-                "{} · {}",
-                result.label,
-                self.t(state_key(result.state))
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.protocol.evidence = (!expanded).then_some(index);
-                cx.notify();
-            }))
+            .pl(s.p(8.))
+            .pr(s.p(3.))
+            .gap(s.p(5.))
             .child(
                 div()
                     .flex_none()
@@ -412,6 +406,18 @@ impl Desktop {
                         .child(self.t("scanNotChecked")),
                 )
             })
+            .child(
+                s.button(("evidence", index), "", "", active(expanded))
+                    .reveal_on_tab(&self.protocol.controls_scroll)
+                    .h(s.p(22.))
+                    .px(s.p(5.))
+                    .tooltip(shell::tip(self.t("scanEvidence")))
+                    .child(s.chevron(expanded))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.protocol.evidence = (!expanded).then_some(index);
+                        cx.notify();
+                    })),
+            )
     }
 
     pub(super) fn detection_view(&self, cx: &mut Context<Self>) -> Div {
@@ -547,124 +553,112 @@ impl Desktop {
         );
         content = content.child(summary_line);
 
-        let mut ordered: Vec<(usize, &ProtocolDetection)> =
-            report.results.iter().enumerate().collect();
-        ordered.sort_by_key(|(_, r)| {
-            ORDER
+        let cols = if pane_w >= 760. {
+            3
+        } else if pane_w >= 460. {
+            2
+        } else {
+            1
+        };
+
+        for (heading, group) in GROUPS {
+            let mut items: Vec<(usize, &ProtocolDetection)> = report
+                .results
                 .iter()
-                .position(|id| *id == r.id.as_str())
-                .unwrap_or(ORDER.len())
-        });
-
-        let pd_item = ordered.iter().copied().find(|(_, r)| r.id == "pd");
-        let active_others: Vec<(usize, &ProtocolDetection)> = ordered
-            .iter()
-            .copied()
-            .filter(|(_, r)| {
-                r.id != "pd"
-                    && matches!(r.state, DetectionState::Supported | DetectionState::Failed)
-            })
-            .collect();
-        let inactive_others: Vec<(usize, &ProtocolDetection)> = ordered
-            .iter()
-            .copied()
-            .filter(|(_, r)| {
-                r.id != "pd"
-                    && matches!(
-                        r.state,
-                        DetectionState::Unsupported | DetectionState::NotChecked
-                    )
-            })
-            .collect();
-
-        // 1. Featured USB Power Delivery
-        if let Some((index, result)) = pd_item {
-            content = content.child(
-                col()
-                    .flex_none()
-                    .gap(s.p(6.))
-                    .child(s.section_label(self.t("triggerGroupPd")))
-                    .child(self.active_protocol_card(index, result, true, cx)),
-            );
-        }
-
-        // 2. Supported (and any Failed) Standard & Vendor Protocols in calm neutral grid
-        if !active_others.is_empty() {
-            let cols = if pane_w >= 860. {
-                3
-            } else if pane_w >= 460. {
-                2
-            } else {
-                1
-            };
-            let supported_count = active_others
+                .enumerate()
+                .filter(|(_, r)| group.contains(&r.id.as_str()))
+                .collect();
+            if items.is_empty() {
+                continue;
+            }
+            items.sort_by_key(|(_, r)| {
+                group
+                    .iter()
+                    .position(|id| *id == r.id.as_str())
+                    .unwrap_or(group.len())
+            });
+            let supported_count = items
                 .iter()
                 .filter(|(_, r)| r.state == DetectionState::Supported)
                 .count();
             let mut section = col().flex_none().gap(s.p(6.)).child(
                 row()
                     .gap(s.p(6.))
-                    .child(s.section_label(self.t("scanSupported")))
+                    .child(s.section_label(self.t(heading)))
                     .child(
-                        self.num(supported_count.to_string())
+                        self.num(format!("{supported_count}/{}", items.len()))
                             .text_size(s.p(11.))
                             .text_color(s.faint),
                     ),
             );
-            for chunk in active_others.chunks(cols) {
-                let mut line = row().w_full().items_stretch().gap(s.p(8.)).flex_none();
-                for &(index, result) in chunk {
-                    line = line.child(self.active_protocol_card(index, result, false, cx));
+            if group == ["pd"] {
+                for (index, result) in items {
+                    section = section.child(self.active_protocol_card(index, result, true, cx));
                 }
-                for _ in chunk.len()..cols {
-                    line = line.child(div().flex_1().min_w_0());
+            } else {
+                let active_items: Vec<(usize, &ProtocolDetection)> = items
+                    .iter()
+                    .copied()
+                    .filter(|(_, r)| {
+                        matches!(r.state, DetectionState::Supported | DetectionState::Failed)
+                    })
+                    .collect();
+                let inactive_items: Vec<(usize, &ProtocolDetection)> = items
+                    .iter()
+                    .copied()
+                    .filter(|(_, r)| {
+                        matches!(
+                            r.state,
+                            DetectionState::Unsupported | DetectionState::NotChecked
+                        )
+                    })
+                    .collect();
+                for chunk in active_items.chunks(cols) {
+                    let mut line = row().w_full().items_stretch().gap(s.p(8.)).flex_none();
+                    for &(index, result) in chunk {
+                        line = line.child(self.active_protocol_card(index, result, false, cx));
+                    }
+                    for _ in chunk.len()..cols {
+                        line = line.child(div().flex_1().min_w_0());
+                    }
+                    section = section.child(line);
                 }
-                section = section.child(line);
+                if !inactive_items.is_empty() {
+                    let expanded_inactive = self
+                        .protocol
+                        .evidence
+                        .and_then(|ev| inactive_items.iter().copied().find(|(idx, _)| *idx == ev));
+                    let mut wrap = row().flex_wrap().gap(s.p(4.)).flex_none();
+                    for &(index, result) in &inactive_items {
+                        wrap = wrap.child(self.muted_protocol_item(index, result, cx));
+                    }
+                    section = section
+                        .child(
+                            row()
+                                .flex_none()
+                                .flex_wrap()
+                                .gap(s.p(6.))
+                                .pt(s.p(2.))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(s.p(11.))
+                                        .text_color(s.faint)
+                                        .child(self.t("scanUnsupported")),
+                                )
+                                .child(wrap),
+                        )
+                        .when_some(expanded_inactive, |b, (_, result)| {
+                            b.child(
+                                div()
+                                    .rounded(s.p(6.))
+                                    .overflow_hidden()
+                                    .child(self.evidence(result)),
+                            )
+                        });
+                }
             }
             content = content.child(section);
-        }
-
-        // 3. Quiet borderless compact wrap for Unsupported / Not Checked protocols
-        if !inactive_others.is_empty() {
-            let expanded_inactive = self
-                .protocol
-                .evidence
-                .and_then(|ev| inactive_others.iter().copied().find(|(idx, _)| *idx == ev));
-            let mut wrap = row().flex_wrap().gap(s.p(4.)).flex_none();
-            for &(index, result) in &inactive_others {
-                wrap = wrap.child(self.muted_protocol_item(index, result, cx));
-            }
-            content = content.child(
-                col()
-                    .flex_none()
-                    .mt(s.p(4.))
-                    .pt(s.p(10.))
-                    .border_t_1()
-                    .border_color(s.grid)
-                    .gap(s.p(6.))
-                    .child(
-                        row()
-                            .gap(s.p(6.))
-                            .child(
-                                s.section_label(self.t("scanUnsupported"))
-                                    .text_color(s.faint),
-                            )
-                            .child(
-                                self.num(inactive_others.len().to_string())
-                                    .text_size(s.p(11.))
-                                    .text_color(s.faint),
-                            ),
-                    )
-                    .child(wrap)
-                    .when_some(expanded_inactive, |b, (_, result)| {
-                        b.child(
-                            div()
-                                .rounded(s.p(6.))
-                                .overflow_hidden()
-                                .child(self.evidence(result)),
-                        )
-                    }),
-            );
         }
 
         if !report.diagnostics.is_empty() {

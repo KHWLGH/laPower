@@ -97,26 +97,14 @@ impl Desktop {
                 div()
                     .relative()
                     .w_full()
-                    .h(s.p(6.))
+                    .h(s.p(5.))
+                    .rounded_full()
+                    .bg(if s.dark { s.bg } else { s.hover })
                     .child(measured)
                     .child(
                         div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .rounded_full()
-                            .bg(s.bg)
-                            .border_1()
-                            .border_color(s.line),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .h_full()
                             .w(relative(progress))
+                            .h_full()
                             .rounded_full()
                             .bg(s.hot),
                     )
@@ -125,14 +113,16 @@ impl Desktop {
                             .absolute()
                             .left(relative(progress))
                             .ml(-s.p(7.))
-                            .top(-s.p(4.))
+                            .top(-s.p(4.5))
                             .size(s.p(14.))
                             .rounded_full()
-                            .bg(s.raised)
+                            .bg(if dragging { s.hot } else { s.raised })
                             .border_1()
                             .border_color(if dragging { s.hot } else { s.line_strong })
                             .shadow_sm()
-                            .group_hover(key, move |b| b.border_color(s.hot)),
+                            .group_hover(key, move |b| {
+                                b.bg(blend_over(s.tint, s.raised)).border_color(s.hot)
+                            }),
                     ),
             )
     }

@@ -101,7 +101,31 @@ struct TipTheme {
 
 impl Global for TipTheme {}
 
+type TipKey = (&'static std::panic::Location<'static>, u32);
+
+#[derive(Default)]
+struct TipRegistry {
+    frame: u64,
+    counts: std::collections::HashMap<&'static std::panic::Location<'static>, u32>,
+    entries: std::collections::HashMap<TipKey, (u64, SharedString)>,
+}
+
+thread_local! {
+    static TIPS: std::cell::RefCell<TipRegistry> =
+        std::cell::RefCell::new(TipRegistry::default());
+}
+
 pub(super) fn sync_tip_theme(s: Skin, cx: &mut App) {
+    TIPS.with(|tips| {
+        let mut tips = tips.borrow_mut();
+        tips.frame = tips.frame.wrapping_add(1);
+        tips.counts.clear();
+        if tips.entries.len() > 256 {
+            let frame = tips.frame;
+            tips.entries
+                .retain(|_, (seen, _)| frame.wrapping_sub(*seen) < 64);
+        }
+    });
     let next = TipTheme {
         bg: s.raised,
         border: s.line_strong,
@@ -113,7 +137,10 @@ pub(super) fn sync_tip_theme(s: Skin, cx: &mut App) {
     cx.set_global(next);
 }
 
-struct Tip(String);
+struct Tip {
+    key: TipKey,
+    fallback: SharedString,
+}
 
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -133,6 +160,13 @@ impl Render for Tip {
                 ink: rgb(if dark { 0xececef } else { 0x18181b }).into(),
             }
         });
+        let text = TIPS.with(|tips| {
+            tips.borrow()
+                .entries
+                .get(&self.key)
+                .map(|(_, text)| text.clone())
+                .unwrap_or_else(|| self.fallback.clone())
+        });
         div()
             .text_size(unit * 11.5)
             .line_height(relative(1.38))
@@ -145,12 +179,39 @@ impl Render for Tip {
             .border_color(theme.border)
             .rounded(unit * 5.)
             .shadow_md()
-            .child(self.0.clone())
+            .child(text)
     }
 }
 
+#[track_caller]
 pub(super) fn tip(message: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, cx| cx.new(|_| Tip(message.clone())).into()
+    let caller = std::panic::Location::caller();
+    let (key, fallback) = TIPS.with(|tips| {
+        let mut tips = tips.borrow_mut();
+        let occ = tips.counts.entry(caller).or_insert(0);
+        let key = (caller, *occ);
+        *occ += 1;
+        let frame = tips.frame;
+        let shared = match tips.entries.get_mut(&key) {
+            Some(entry) => {
+                entry.0 = frame;
+                if entry.1.as_ref() != message.as_str() {
+                    entry.1 = message.into();
+                }
+                entry.1.clone()
+            }
+            None => {
+                let shared: SharedString = message.into();
+                tips.entries.insert(key, (frame, shared.clone()));
+                shared
+            }
+        };
+        (key, shared)
+    });
+    move |_, cx| {
+        let fallback = fallback.clone();
+        cx.new(|_| Tip { key, fallback }).into()
+    }
 }
 
 impl Desktop {
@@ -224,7 +285,7 @@ impl Desktop {
         ];
         let mut bar = row()
             .flex_none()
-            .h(s.p(38.))
+            .h(s.p(40.))
             .w_full()
             .bg(s.chrome)
             .border_b_1()
@@ -246,11 +307,15 @@ impl Desktop {
                     .flex_none()
                     .gap(s.p(6.))
                     .px(s.p(if compact { 8. } else { 10. }))
-                    .h(s.p(26.))
+                    .h(s.p(28.))
                     .rounded(s.p(5.))
                     .border_1()
                     .border_color(if selected {
-                        s.line
+                        if s.dark {
+                            s.line
+                        } else {
+                            s.line_strong
+                        }
                     } else {
                         transparent_black()
                     })
@@ -264,11 +329,9 @@ impl Desktop {
                     })
                     .text_size(s.p(12.5))
                     .text_color(if selected { s.ink } else { s.muted })
-                    .when(selected, |b| {
-                        b.bg(active_bg).when(!s.dark, |b| b.shadow_sm())
-                    })
+                    .when(selected, |b| b.bg(active_bg))
                     .when(!selected, |b| {
-                        b.hover(move |b| b.bg(s.hover.opacity(0.75)).text_color(s.ink))
+                        b.hover(move |b| b.bg(s.hover).text_color(s.ink))
                     })
                     .focus_visible(move |b| b.border_color(s.hot))
                     .child(
@@ -283,7 +346,7 @@ impl Desktop {
         bar = bar
             .child(
                 spacer()
-                    .min_w(s.p(if mini { 6. } else { 20. }))
+                    .min_w(s.p(if mini { 6. } else { 28. }))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag)
                     .when(!cfg!(windows), |b| {
@@ -431,7 +494,7 @@ impl Desktop {
                         .flex_none()
                         .justify_center()
                         .h_full()
-                        .w(s.p(if mini { 26. } else { 38. }))
+                        .w(s.p(if mini { 26. } else { 42. }))
                         .window_control_area(kind)
                         .when(client_controls, |b| {
                             b.on_click(cx.listener(move |this, _, w, cx| match kind {
@@ -480,7 +543,6 @@ impl Desktop {
         } else {
             s.muted
         };
-        let state_label = self.t(state).trim_end_matches(['.', '…']).to_owned();
         let connected = self.connection.connected();
         let toggle = row()
             .id("status-record")
@@ -500,8 +562,14 @@ impl Desktop {
             } else {
                 "pleaseConnect"
             })))
-            .child(s.dot(color))
-            .child(state_label);
+            .when(connected, |b| {
+                b.child(
+                    s.icon(if self.recording { "pause" } else { "play" }, 13.)
+                        .text_color(color),
+                )
+            })
+            .when(!connected, |b| b.child(s.dot(color)))
+            .child(self.t(state));
         let mut bar = row()
             .h(s.p(24.))
             .flex_none()

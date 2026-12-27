@@ -172,6 +172,7 @@ pub(crate) fn connect(
             queue: None,
             queue_failed: false,
             rate_override: None,
+            last_sample_us: None,
             last_temperature: None,
             queue_diagnostics: QueueDiagnostics::default(),
         };
@@ -201,6 +202,9 @@ struct Km003cSource {
     queue: Option<QueueMode>,
     queue_failed: bool,
     rate_override: Option<u64>,
+    /// Monotonic floor from emitted samples and sealed control boundaries so rate switches,
+    /// segment starts, and handle reopens never backdate AdcQueue timestamps.
+    last_sample_us: Option<u64>,
     last_temperature: Option<f32>,
     /// Connection totals survive queue restarts and rate changes.
     queue_diagnostics: QueueDiagnostics,
@@ -293,6 +297,14 @@ impl Source for Km003cSource {
             }
             Err(meter::Stop::Unplugged) => Err(Stop::Unplugged),
             Err(meter::Stop::Failed(message)) => Err(Stop::Failed(message)),
+        }
+    }
+
+    fn seal_boundary(&mut self, received_us: u64) {
+        let fence = self.last_sample_us.unwrap_or(0).max(received_us);
+        self.last_sample_us = Some(fence);
+        if let Some(mode) = self.queue.as_mut() {
+            mode.clock.fence(fence);
         }
     }
 
@@ -462,11 +474,15 @@ impl Km003cSource {
         device
             .start_graph(3)
             .map_err(|error| format!("StartGraph 失败: {error:#}"))?;
+        let mut clock = QueueClock::default();
+        if let Some(fence) = self.last_sample_us {
+            clock.fence(fence);
+        }
         self.queue = Some(QueueMode {
             rate_index: 3,
             started: Instant::now(),
             saw_sample: false,
-            clock: QueueClock::default(),
+            clock,
             recent: VecDeque::with_capacity(QUEUE_HISTORY),
         });
         self.next_poll = Instant::now();
@@ -493,15 +509,17 @@ impl Km003cSource {
     }
 
     /// The sample goes first, so PD rows from the same poll carry its V/I.
-    fn deliver(&self, response: DataResponse, received_us: u64, out: &mut Vec<Arrival>) {
+    fn deliver(&mut self, response: DataResponse, received_us: u64, out: &mut Vec<Arrival>) {
         if let Some(adc) = response.adc {
+            let timestamp_us = received_us.max(self.last_sample_us.unwrap_or(0));
+            self.last_sample_us = Some(timestamp_us);
             let data = map_adc(&adc);
             self.pdo_cache.voltage_cache().record(
-                self.epoch + Duration::from_micros(received_us),
+                self.epoch + Duration::from_micros(timestamp_us),
                 (data.voltage * 1000.0).round() as u32,
             );
             out.push(Arrival {
-                received_us,
+                received_us: timestamp_us,
                 payload: Payload::Sample(data),
             });
         }
@@ -552,6 +570,7 @@ impl Km003cSource {
         )
         .map_err(Stop::Failed)?;
         let voltages = self.pdo_cache.voltage_cache();
+        let mut last_ts = None;
         for (sample, timestamp_us) in response.queue[skip..].iter().zip(timestamps) {
             if mode.recent.len() == QUEUE_HISTORY {
                 mode.recent.pop_front();
@@ -568,8 +587,12 @@ impl Km003cSource {
                 payload: Payload::Sample(data),
             });
             mode.saw_sample = true;
+            last_ts = Some(timestamp_us);
         }
         let holes = mode.clock.take_holes();
+        if let Some(ts) = last_ts {
+            self.last_sample_us = Some(self.last_sample_us.unwrap_or(0).max(ts));
+        }
         self.queue_diagnostics.add(holes, skip);
         if let Some((holes, replays)) = self.queue_diagnostics.report(received_us, false) {
             eprintln!("KM003C AdcQueue 连接累计: 序号空洞估计 {holes}, 已核实重放 {replays}");
@@ -612,5 +635,74 @@ impl Drop for Km003cSource {
         {
             eprintln!("KM003C AdcQueue 连接结束累计: 序号空洞估计 {holes}, 已核实重放 {replays}");
         }
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use crate::events::Limits;
+
+    fn qsample(sequence: u16) -> QueueSample {
+        QueueSample {
+            sequence,
+            marker: 0x3C,
+            vbus_uv: 5_000_000,
+            ibus_ua: 1_500_000,
+            cc1_mv: 0,
+            cc2_mv: 0,
+            dp_mv: 0,
+            dm_mv: 0,
+        }
+    }
+
+    #[test]
+    fn rate_switch_100hz_to_1000hz_preserves_monotonic_recording_timestamps() {
+        let feed = Feed::new(async_channel::unbounded().0);
+        feed.open(1).unwrap();
+        let segment = {
+            let mut cap = feed.capture.lock().unwrap();
+            cap.set_limits(Limits {
+                limit_mb: 64,
+                ..Limits::default()
+            });
+            cap.begin()
+        };
+        let ack = AtomicU64::new(0);
+
+        // 100 Hz ADC sample recorded at 10_000_000 us right before switching to 1000 Hz.
+        let mut adc_sample = stream::sample_at(10_000_000, 1.5);
+        adc_sample.seq = 1;
+        adc_sample.segment = segment;
+        adc_sample.segment_start_us = 10_000_000;
+        adc_sample.rate_ms = 10;
+        feed.consume(&[adc_sample], &[], None, &ack).unwrap();
+
+        // Control boundary sealed at 10_000_500 us; fresh QueueClock is fenced at this boundary.
+        let mut clock = QueueClock::default();
+        clock.fence(10_000_500);
+        let batch: Vec<_> = (1..=30).map(qsample).collect();
+        let (_, timestamps) =
+            queue_timestamps(&mut clock, &VecDeque::new(), &batch, 10_025_000, 3).unwrap();
+
+        // Feed all 30 1 kHz samples into the recording without triggering "non-monotonic sample time".
+        let samples: Vec<_> = timestamps
+            .into_iter()
+            .enumerate()
+            .map(|(i, ts)| {
+                let mut s = stream::sample_at(ts, 1.5);
+                s.seq = i as u64 + 2;
+                s.segment = segment;
+                s.segment_start_us = 10_000_000;
+                s.rate_ms = 1;
+                s
+            })
+            .collect();
+        feed.consume(&samples, &[], None, &ack).unwrap();
+        assert_eq!(ack.load(Ordering::Acquire), 31);
+        let cap = feed.capture.lock().unwrap();
+        assert_eq!(cap.data.len(), 31);
+        assert!(cap.data.x(1) > cap.data.x(0));
+        assert!((cap.data.last_x() - 0.025).abs() < 1e-9);
     }
 }

@@ -141,27 +141,41 @@ impl Clock {
         Some(self.second as f64 * 1000. + ms)
     }
 
-    fn format(&mut self, ms: f64, fraction: bool) -> String {
+    fn update_prefix(&mut self, second: i64) -> bool {
+        if self.second != second || self.prefix.is_empty() {
+            let Some(date) = chrono::DateTime::from_timestamp(second, 0) else {
+                return false;
+            };
+            self.second = second;
+            self.prefix.clear();
+            let _ = std::fmt::Write::write_fmt(
+                &mut self.prefix,
+                format_args!("{}", date.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S")),
+            );
+        }
+        true
+    }
+
+    fn write_to(&mut self, out: &mut impl Write, ms: f64, fraction: bool) -> io::Result<()> {
         if !ms.is_finite() {
-            return String::new();
+            return Ok(());
         }
         let rounded = ms.round() as i64;
         let second = rounded.div_euclid(1000);
-        if self.second != second || self.prefix.is_empty() {
-            let Some(date) = chrono::DateTime::from_timestamp(second, 0) else {
-                return String::new();
-            };
-            self.second = second;
-            self.prefix = date
-                .with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string();
+        if !self.update_prefix(second) {
+            return Ok(());
         }
+        out.write_all(self.prefix.as_bytes())?;
         if fraction {
-            format!("{}.{:03}", self.prefix, rounded.rem_euclid(1000))
-        } else {
-            self.prefix.clone()
+            write!(out, ".{:03}", rounded.rem_euclid(1000))?;
         }
+        Ok(())
+    }
+
+    fn format(&mut self, ms: f64, fraction: bool) -> String {
+        let mut buf = Vec::with_capacity(24);
+        let _ = self.write_to(&mut buf, ms, fraction);
+        String::from_utf8(buf).unwrap_or_default()
     }
 }
 
@@ -311,7 +325,7 @@ fn normalize(mut data: Recording, ordered: bool, declared: Option<f64>, start: f
     }
     let interval = declared.unwrap_or_else(|| estimate_interval(&data));
     let mut recalc = false;
-    for page in &mut data.blocks {
+    for page in Arc::make_mut(&mut data.blocks) {
         let block = Arc::make_mut(page);
         let (mut times, mut rates) = (Column::default(), Column::default());
         let mut missing_wall = false;
@@ -347,6 +361,18 @@ fn normalize(mut data: Recording, ordered: bool, declared: Option<f64>, start: f
             }
             block.interval = rates;
             recalc |= step_limit(interval) > 2.;
+        }
+    }
+    for chunk in Arc::make_mut(&mut data.tail) {
+        let chunk = Arc::make_mut(chunk);
+        for p in &mut chunk.points {
+            if !p.wall_ms.is_finite() {
+                p.wall_ms = start + p.x * 1000.;
+            }
+            if !p.interval_ms.is_finite() && interval.is_finite() {
+                p.interval_ms = interval;
+                recalc |= step_limit(interval) > 2.;
+            }
         }
     }
     if recalc {
@@ -590,7 +616,8 @@ pub fn rows(
     let mut clock = Clock::default();
     for i in start..data.len() {
         let p = data.at(i);
-        write!(out, "{},", clock.format(p.wall_ms, true))?;
+        clock.write_to(out, p.wall_ms, true)?;
+        out.write_all(b",")?;
         numeric(out, p.x)?;
         for (channel, v) in p.values.iter().enumerate() {
             if channel != 3 || options.temperature {

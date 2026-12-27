@@ -13,6 +13,69 @@ use std::time::Instant;
 type Axis = (f64, f64);
 type Rect = Bounds<Pixels>;
 
+pub(super) const SPARK_POINTS: usize = 48;
+
+#[derive(Clone, Copy)]
+pub(super) struct Sparkline {
+    pub samples: [f32; SPARK_POINTS],
+    pub count: usize,
+    pub zero: f32,
+}
+
+impl Default for Sparkline {
+    fn default() -> Self {
+        Self {
+            samples: [f32::NAN; SPARK_POINTS],
+            count: 0,
+            zero: 0.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DataKey {
+    len: usize,
+    last_x_bits: u64,
+    start_ms_bits: u64,
+    markers_ptr: usize,
+    markers_len: usize,
+}
+
+impl DataKey {
+    fn of(data: &Recording) -> Self {
+        Self {
+            len: data.len(),
+            last_x_bits: data.last_x().to_bits(),
+            start_ms_bits: data.start_ms.to_bits(),
+            markers_ptr: Arc::as_ptr(&data.markers) as usize,
+            markers_len: data.markers.len(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SparkKey {
+    len: usize,
+    last_x_bits: u64,
+    start_ms_bits: u64,
+}
+
+impl SparkKey {
+    fn of(data: &Recording) -> Self {
+        Self {
+            len: data.len(),
+            last_x_bits: data.last_x().to_bits(),
+            start_ms_bits: data.start_ms.to_bits(),
+        }
+    }
+}
+
+struct CachedSparks {
+    key: SparkKey,
+    at: Instant,
+    lines: Arc<[Sparkline; 4]>,
+}
+
 #[derive(Clone, Copy)]
 enum Gesture {
     Resize {
@@ -42,14 +105,16 @@ pub(super) struct Chart {
     pub(super) overview: Rc<Cell<Rect>>,
     pub(super) readings_scroll: ScrollHandle,
     buffer: Rc<RefCell<paint::Buffer>>,
+    snapshot: RefCell<Option<(DataKey, Arc<Recording>)>>,
+    sparks: RefCell<Option<CachedSparks>>,
     dragging: Option<Gesture>,
     pub(super) frozen: Option<Summary>,
     gesture_domain: Option<Axis>,
     last_wheel: Option<Instant>,
+    last_stats: Option<Instant>,
     frame_requested: Rc<Cell<bool>>,
     last_drag_frame: Option<Instant>,
     pub cursor: Option<usize>,
-    pub(super) overview_hover: [bool; 2],
     pub summary: Option<(Range<usize>, Summary<4>)>,
     pub computing: bool,
     pub pending_label: Option<String>,
@@ -72,6 +137,81 @@ fn fraction(position: Pixels, bounds: Rect) -> f64 {
         .clamp(0., 1.)
 }
 
+fn compute_sparklines(data: &Recording) -> [Sparkline; 4] {
+    let mut out = [Sparkline::default(); 4];
+    let n = data.len();
+    if n < 2 {
+        return out;
+    }
+    // Sample up to 48 evenly strided points across the trailing 15k samples:
+    // O(1) (~1-2 us) regardless of recording length up to 3.6M points.
+    let start = n.saturating_sub(15_000);
+    let span = n - start;
+    let count = span.min(SPARK_POINTS);
+    let mut raw = [[f64::NAN; 4]; SPARK_POINTS];
+    let mut mins = [f64::INFINITY; 4];
+    let mut maxs = [f64::NEG_INFINITY; 4];
+    let mut valid = [0usize; 4];
+
+    for (k, slot) in raw[..count].iter_mut().enumerate() {
+        let idx = if count <= 1 {
+            start
+        } else {
+            start + (k * (span - 1)) / (count - 1)
+        };
+        let values = data.at(idx).values;
+        for ch in 0..4 {
+            let v = values[ch];
+            slot[ch] = v;
+            if v.is_finite() {
+                if v < mins[ch] {
+                    mins[ch] = v;
+                }
+                if v > maxs[ch] {
+                    maxs[ch] = v;
+                }
+                valid[ch] += 1;
+            }
+        }
+    }
+
+    for ch in 0..4 {
+        if valid[ch] < 2 {
+            continue;
+        }
+        let lo = mins[ch];
+        let hi = maxs[ch];
+        let range = hi - lo;
+        let (bot, top) = if range < 1e-6 {
+            let pad = lo.abs().max(1.) * 0.25;
+            ((lo - pad).min(0.), lo + pad)
+        } else {
+            let pad = range * 0.14;
+            let bot = if lo >= 0. {
+                (lo - pad).max(0.)
+            } else {
+                lo - pad
+            };
+            (bot, hi + pad)
+        };
+        let inv = 1. / (top - bot).max(1e-9);
+        let mut samples = [f32::NAN; SPARK_POINTS];
+        for (dst, row) in samples[..count].iter_mut().zip(&raw[..count]) {
+            let v = row[ch];
+            if v.is_finite() {
+                *dst = (((v - bot) * inv) as f32).clamp(0., 1.);
+            }
+        }
+        let zero = (((0. - bot) * inv) as f32).clamp(0., 1.);
+        out[ch] = Sparkline {
+            samples,
+            count,
+            zero,
+        };
+    }
+    out
+}
+
 impl Chart {
     pub fn clear(&mut self, cx: &mut App) {
         self.buffer.borrow_mut().release(cx);
@@ -86,6 +226,46 @@ impl Chart {
         self.frozen = None;
         self.gesture_domain = None;
         self.summary = None;
+    }
+
+    pub(super) fn snapshot(&self, data: &Recording) -> Arc<Recording> {
+        let key = DataKey::of(data);
+        let mut slot = self.snapshot.borrow_mut();
+        if let Some((cached_key, cached)) = slot.as_ref() {
+            if *cached_key == key {
+                return cached.clone();
+            }
+        }
+        let arc = Arc::new(data.clone());
+        *slot = Some((key, arc.clone()));
+        arc
+    }
+
+    pub(super) fn sparklines(&self, data: &Recording, recording: bool) -> Arc<[Sparkline; 4]> {
+        let key = SparkKey::of(data);
+        let mut slot = self.sparks.borrow_mut();
+        if let Some(cached) = slot.as_ref() {
+            if cached.key == key {
+                return cached.lines.clone();
+            }
+            // Pace live sparkline sampling to >= 100 ms during continuous append;
+            // update immediately on new session, reset, import, first samples, or pause.
+            if recording
+                && cached.key.start_ms_bits == key.start_ms_bits
+                && key.len >= cached.key.len
+                && cached.key.len >= 2
+                && cached.at.elapsed() < Duration::from_millis(100)
+            {
+                return cached.lines.clone();
+            }
+        }
+        let lines = Arc::new(compute_sparklines(data));
+        *slot = Some(CachedSparks {
+            key,
+            at: Instant::now(),
+            lines: lines.clone(),
+        });
+        lines
     }
 
     fn begin_navigation(&mut self, data: &Recording) {
@@ -131,7 +311,7 @@ impl Chart {
         };
     }
 
-    fn hover(&mut self, position: Point<Pixels>, data: &Recording, scale: f32) -> bool {
+    fn hover(&mut self, position: Point<Pixels>, data: &Recording) -> bool {
         let bounds = self.plot.get();
         let next = if bounds.contains(&position) && self.dragging.is_none() {
             let (left, right) = self.range(data);
@@ -139,36 +319,9 @@ impl Chart {
         } else {
             None
         };
-        let mut next_handles = [false; 2];
-        let ov = self.overview.get();
-        if data.len() > 1 && ov.contains(&position) && self.dragging.is_none() {
-            let (a, b) = self.overview_range(data);
-            let (left, right) = self.range(data);
-            let span = (b - a).max(1e-9);
-            let x_a = ov.left() + ov.size.width * ((left - a) / span) as f32;
-            let x_b = ov.left() + ov.size.width * ((right - a) / span) as f32;
-            let tol = px(9. * scale);
-            let da = (position.x - x_a).abs();
-            let db = (position.x - x_b).abs();
-            if da <= tol && da <= db {
-                next_handles[0] = true;
-            } else if db <= tol {
-                next_handles[1] = true;
-            }
-        }
-        let changed = self.cursor != next || self.overview_hover != next_handles;
+        let changed = self.cursor != next;
         self.cursor = next;
-        self.overview_hover = next_handles;
         changed
-    }
-
-    pub(super) fn active_handles(&self) -> [bool; 2] {
-        match self.dragging {
-            Some(Gesture::Start { .. }) => [true, false],
-            Some(Gesture::End { .. }) => [false, true],
-            Some(Gesture::Pan { overview: true, .. }) => [true, true],
-            _ => self.overview_hover,
-        }
     }
 }
 
@@ -181,6 +334,14 @@ impl Desktop {
         if self.chart.computing || self.chart.frozen.is_some() {
             return;
         }
+        if self.recording
+            && self
+                .chart
+                .last_stats
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(120))
+        {
+            return;
+        }
         let (a, b) = self.chart.range(&self.data);
         let range = self.data.window(a, b);
         if self
@@ -191,11 +352,12 @@ impl Desktop {
         {
             return;
         }
-        if range.len() <= 16_384 {
+        self.chart.last_stats = Some(Instant::now());
+        if !self.recording && range.len() <= 8_192 {
             self.chart.summary = Some((range.clone(), self.data.stats(range)));
             return;
         }
-        let snapshot = self.data.clone();
+        let snapshot = self.chart.snapshot(&self.data);
         let buffer = self.chart.buffer.clone();
         self.chart.computing = true;
         let selected = range.clone();
@@ -276,7 +438,7 @@ impl Desktop {
                 chart.select(&self.data, left + shift, right + shift);
             }
             None => {
-                if !chart.hover(event.position, &self.data, self.skin.scale) {
+                if !chart.hover(event.position, &self.data) {
                     return;
                 }
             }
@@ -288,7 +450,7 @@ impl Desktop {
         }
     }
 
-    // Coalesce changes within a dispatch, then let GPUI present the latest scene.
+    // Coalesce gesture changes within a dispatch, then let GPUI present the latest scene.
     // Throttle high-polling mice separately so a wheel tick never has to wait for
     // a previous frame's presentation callback. notify also covers the last move.
     fn prepare_gesture_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -315,12 +477,14 @@ impl Desktop {
 
     fn finish_gesture(&mut self, cx: &mut Context<Self>) {
         if let Some(gesture) = self.chart.dragging.take() {
+            self.chart.last_drag_frame = None;
             if matches!(gesture, Gesture::Resize { .. }) {
                 self.save(cx);
             }
             if self.chart.last_wheel.is_none() {
                 self.chart.settle_navigation(&self.data, self.recording);
             }
+            self.chart.last_stats = None;
             self.update_range_stats(cx);
             cx.notify();
         }
@@ -347,6 +511,7 @@ impl Desktop {
         }
         if event.click_count == 2 {
             self.chart.reset_view();
+            self.chart.last_stats = None;
             self.update_range_stats(cx);
             cx.notify();
             return;
@@ -437,7 +602,7 @@ impl Desktop {
         let span = ((right - left) * (-f64::from(delta) * 0.0015).exp()).clamp(minimum, b - a);
         let start = left + (right - left - span) * center;
         chart.select(&self.data, start, start + span);
-        chart.hover(event.position, &self.data, self.skin.scale);
+        chart.hover(event.position, &self.data);
         chart.begin_navigation(&self.data);
         let start_timer = chart.last_wheel.replace(Instant::now()).is_none();
         cx.stop_propagation();
@@ -461,6 +626,7 @@ impl Desktop {
                     this.chart.last_wheel = None;
                     if this.chart.dragging.is_none() {
                         this.chart.settle_navigation(&this.data, this.recording);
+                        this.chart.last_stats = None;
                         this.update_range_stats(cx);
                         cx.notify();
                     }
@@ -500,7 +666,7 @@ impl Desktop {
             .min_h_0()
             .overflow_hidden()
             .when(overview, |b| {
-                b.h(s.p(if self.size.height < 390. { 22. } else { 36. }))
+                b.h(s.p(if self.size.height < 390. { 24. } else { 43. }))
                     .flex_none()
                     .when(self.data.len() > 1, |b| {
                         b.cursor(CursorStyle::ResizeLeftRight)

@@ -217,11 +217,12 @@ impl Desktop {
             state.pending |= force;
             return;
         }
-        if !force
-            && state
-                .last_write
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
-        {
+        let interval = if self.prefs.rate() <= 5 {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_secs(1)
+        };
+        if !force && state.last_write.is_some_and(|t| t.elapsed() < interval) {
             return;
         }
         let rewrite = std::mem::take(&mut state.rewrite);
@@ -238,7 +239,7 @@ impl Desktop {
         let data = self.data.clone();
         state.running = true;
         state.last_write = Some(Instant::now());
-        self.work(
+        self.work_quiet(
             cx,
             move || Journal::checkpoint(existing, &data, rewrite),
             move |this, result, cx| {
@@ -261,6 +262,7 @@ impl Desktop {
                                 if this.files.spool.finishing.take().is_some() {
                                     this.connection.busy = false;
                                 }
+                                cx.notify();
                             } else {
                                 this.run_pending(cx);
                             }
@@ -284,7 +286,7 @@ impl Desktop {
     }
 
     fn remove_journal(&self, journal: Journal, cx: &mut Context<Self>) {
-        self.work(
+        self.work_quiet(
             cx,
             move || journal.discard(),
             |this, result, cx| {

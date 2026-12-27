@@ -273,7 +273,7 @@ impl Skin {
         })
     }
 
-    /// Quiet grouped surface (8px radius, translucent hairline, soft shadow lift on light).
+    /// Quiet grouped surface (8px radius, translucent hairline).
     pub fn card(self) -> Div {
         col()
             .bg(self.panel)
@@ -281,7 +281,6 @@ impl Skin {
             .border_color(self.line)
             .rounded(self.p(8.))
             .overflow_hidden()
-            .when(!self.dark, |b| b.shadow_sm())
     }
 
     /// Flush docked workspace pane separated from siblings by 1px translucent hairlines.
@@ -326,34 +325,6 @@ impl Skin {
             .text_size(self.p(11.5))
             .font_weight(FontWeight::MEDIUM)
             .child(text.into())
-    }
-
-    /// Quiet borderless instrument legend item: short 8x2px color bar + crisp text.
-    #[allow(dead_code)]
-    pub fn channel_badge(self, channel: usize, text: impl Into<SharedString>) -> Div {
-        let accent = self.colors[channel.min(self.colors.len() - 1)];
-        row()
-            .flex_none()
-            .h(self.p(22.))
-            .px(self.p(6.))
-            .gap(self.p(6.))
-            .rounded(self.p(4.))
-            .hover(move |b| b.bg(self.hover))
-            .child(
-                div()
-                    .flex_none()
-                    .w(self.p(8.))
-                    .h(self.p(2.))
-                    .rounded_full()
-                    .bg(accent),
-            )
-            .child(
-                div()
-                    .text_size(self.p(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.ink)
-                    .child(text.into()),
-            )
     }
 
     pub fn rule(self) -> Div {
@@ -453,7 +424,7 @@ impl Skin {
                     })
                     .hover(move |b| match kind {
                         Kind::Primary => b.opacity(0.90),
-                        Kind::Selected => b.bg(self.tint),
+                        Kind::Selected => b.text_color(self.hot),
                         Kind::Danger => {
                             b.bg(self.danger.opacity(if self.dark { 0.20 } else { 0.15 }))
                         }
@@ -491,11 +462,7 @@ impl Skin {
             .rounded(self.p(4.))
             .border_1()
             .border_color(if selected {
-                if self.dark {
-                    self.line_strong
-                } else {
-                    self.line
-                }
+                self.line_strong
             } else {
                 transparent_black()
             })
@@ -516,9 +483,9 @@ impl Skin {
             .focusable()
             .tab_stop(true)
             .focus_visible(move |b| b.border_color(self.hot))
-            .when(selected && !self.dark, |b| b.shadow_sm())
+            .when(selected, |b| b.hover(move |b| b.text_color(self.ink)))
             .when(!selected, |b| {
-                b.hover(move |b| b.text_color(self.ink).bg(self.hover.opacity(0.6)))
+                b.hover(move |b| b.text_color(self.ink).bg(self.hover))
             })
             .active(|b| b.opacity(0.78))
             .child(label)
@@ -530,17 +497,34 @@ impl Skin {
         self.segment(id, label, selected)
     }
 
-    /// Ghost/quiet toolbar toggle chip: transparent when off, subtle neutral wash + quiet dot/icon when on.
+    /// Ghost/quiet toolbar toggle chip with explicit `enabled` state:
+    /// when disabled, omits pointer cursor, focusability, hover, and active styles.
     #[allow(dead_code)]
-    pub fn toggle_chip(
+    pub(super) fn toggle_chip_when(
         self,
         id: impl Into<ElementId>,
-        icon: &'static str,
+        icon: impl Into<Option<&'static str>>,
         text: impl Into<SharedString>,
         on: bool,
+        enabled: bool,
     ) -> Stateful<Div> {
+        let icon = icon.into().unwrap_or("");
         let text = text.into();
         let active_bg = if self.dark { self.surface } else { self.hover };
+        let fg = if !enabled {
+            self.faint
+        } else if on {
+            self.ink
+        } else {
+            self.muted
+        };
+        let indicator = if !enabled {
+            self.faint
+        } else if on {
+            self.hot
+        } else {
+            self.muted
+        };
         row()
             .id(id)
             .flex_none()
@@ -550,41 +534,64 @@ impl Skin {
             .rounded(self.p(5.))
             .border_1()
             .border_color(transparent_black())
-            .bg(if on { active_bg } else { transparent_black() })
-            .text_color(if on { self.ink } else { self.muted })
+            .bg(if enabled && on {
+                active_bg
+            } else {
+                transparent_black()
+            })
+            .text_color(fg)
             .text_size(self.p(12.))
-            .font_weight(if on {
+            .font_weight(if enabled && on {
                 FontWeight::MEDIUM
             } else {
                 FontWeight::NORMAL
             })
             .whitespace_nowrap()
-            .cursor_pointer()
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(move |b| b.border_color(self.hot))
-            .hover(move |b| {
-                if on {
-                    b.bg(self.hover)
-                } else {
-                    b.bg(self.hover.opacity(0.75)).text_color(self.ink)
-                }
+            .when(enabled, |b| {
+                b.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |b| b.border_color(self.hot))
+                    .hover(move |b| {
+                        if on {
+                            b.bg(self.hover)
+                        } else {
+                            b.bg(self.hover).text_color(self.ink)
+                        }
+                    })
+                    .active(|b| b.opacity(0.78))
             })
-            .active(|b| b.opacity(0.78))
             .when(!icon.is_empty(), |b| {
-                b.child(
-                    self.icon(icon, 14.)
-                        .text_color(if on { self.hot } else { self.muted }),
-                )
+                b.child(self.icon(icon, 14.).text_color(indicator))
             })
             .when(icon.is_empty(), |b| {
-                b.child(div().flex_none().size(self.p(5.)).rounded_full().bg(if on {
-                    self.hot
-                } else {
-                    self.faint.opacity(0.65)
-                }))
+                b.child(
+                    div()
+                        .flex_none()
+                        .size(self.p(5.))
+                        .rounded_full()
+                        .bg(if !enabled {
+                            self.faint.opacity(0.55)
+                        } else if on {
+                            self.hot
+                        } else {
+                            self.faint.opacity(0.65)
+                        }),
+                )
             })
             .when(!text.is_empty(), |b| b.child(text))
+    }
+
+    /// Ghost/quiet toolbar toggle chip: delegates to [`Skin::toggle_chip_when`] with `enabled = true`.
+    #[allow(dead_code)]
+    pub fn toggle_chip(
+        self,
+        id: impl Into<ElementId>,
+        icon: &'static str,
+        text: impl Into<SharedString>,
+        on: bool,
+    ) -> Stateful<Div> {
+        self.toggle_chip_when(id, icon, text, on, true)
     }
 
     pub fn toggle(
@@ -605,7 +612,7 @@ impl Skin {
             .focus_visible(move |b| b.bg(self.tint).text_color(self.hot))
             .gap(self.p(8.))
             .py(self.p(3.))
-            .hover(move |b| b.text_color(self.ink))
+            .hover(move |b| b.text_color(self.hot))
             .child(
                 row()
                     .flex_none()
