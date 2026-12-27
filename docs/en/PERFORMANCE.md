@@ -4,12 +4,38 @@
 
 # Performance benchmarks and limits
 
+- [Legacy JS vs 0.4.0 overview](#legacy-js-vs-040-overview)
 - [Reproducing a run](#reproducing-a-run)
 - [CPU and data integrity](#cpu-and-data-integrity)
 - [Native window and startup](#native-window-and-startup)
 - [Same-host GPUI comparison](#same-host-gpui-comparison)
 - [Historical memory and report measurements](#historical-memory-and-report-measurements)
 - [Measurement and hardware limits](#measurement-and-hardware-limits)
+
+## Legacy JS vs 0.4.0 overview
+
+The table below summarizes same-host Windows x64 benchmarks comparing the legacy WebView/JS implementation (`22dbc30`) with the current `0.4.0` native build (Rust + GPUI) across core CPU, interactive window, startup and memory footprint (see the sections below for full conditions and per-scenario tables):
+
+| Category / Metric | Legacy JS (`22dbc30`) | Current 0.4.0 (Rust + GPUI) | Delta / Speedup |
+| --- | --- | --- | --- |
+| **Core CPU** (1M pts, P50): Eight-column append | `85.40 ms` | `9.54 ms` | **8.95× (-88.8%)** |
+| **Core CPU** (1M pts, P50): Integration without segments | `5.29 ms` | `1.31 ms` | **4.04× (-75.2%)** |
+| **Core CPU** (1M pts, P50): Integration with segments | `6.87 ms` | `1.69 ms` | **4.06× (-75.4%)** |
+| **Core CPU** (1M pts, P50): Range statistics | `27.87 ms` | `4.50 ms` | **6.19× (-83.8%)** |
+| **Core CPU** (1M pts, P50): Time-domain projection | `20.60 ms` | `6.12 ms` | **3.37× (-70.3%)** |
+| **Interactive window**: 28-scenario `inputP95` median | Edge + uPlot paired baseline | Paired GPUI (27/28 medians faster) | **2.30× (-56.5%)** |
+| **Interactive window**: 3.6M 1.5× wheel zoom (`inputP95`) | `9.30 / 9.80 ms` | `4.03 / 5.52 ms` (final `3a6572b` wheel #1: `2.86 ms`) | **2.31× / 1.78×** paired (final #1 **-20.1%** vs pre-VSync) |
+| **Interactive window**: 3.6M 1.5× timeline drag | `34.10 / 41.40 ms` (`inputP95`) | `6.68 ms` paired (`b1309d5`); final `3a6572b` VSync-locked `drawP95 4.20 / 4.14 ms` | **5.11× (-80.4%)** paired; zero unpresented drag frames |
+| **Interactive window**: Visited changed windows / pass (target `1,344`) | `1,309–1,311 / 1,344` | **`1,344 / 1,344`** | **100%**, zero dropped input windows |
+| **Interactive window**: Live-append (`--append`, 3.6M 1.5×) | Aborted at `plot-live-wheel` (`frozen != follow`) | **16/16** live checks pass, `3.83 / 4.42 ms` (`8,500` pts, 100% ACK) | Full live verification pass |
+| **Startup**: Debug `appReady` P50 (first launch excluded) | `671 ms` (tail `6,570 ms`) | **`173 ms`** (range `166–234 ms`) | **3.88× (-74.2%)** |
+| **Memory**: 1M-point data footprint | `127.0–150.0 MiB` Node RSS (+ WebView2 multi-process overhead) | **`83.62 MiB`** (`87,681,472 B` columnar+index buffers, single native process) | Compact buffers, no WebView2 multi-process overhead |
+
+**Methodology and scope notes**:
+- **Host environment**: Windows x64 10.0.26300, Core Ultra 9 285H, 32 GB RAM, Intel Arc 140T (driver 32.0.101.9261), 200% HiDPI, AC power.
+- **Paired vs final `0.4.0` figures**: Core CPU, the 28-scenario paired interactive window runs (3+3 alternating ABBAAB passes using Node 24.18.0 + headless Edge 159.0.4402.78 + uPlot for `22dbc30`) and `appReady` P50 come from [Pre-0.4.0 verification (`b1309d5`)](#pre-040-verification-b1309d5) and [Same-host GPUI comparison](#same-host-gpui-comparison); note that `0.4.0` renders a **10.6% larger** logical main plot area than the legacy layout (1×: `1046×558 → 1054×613`; 1.5×: `1047.3×561.7 → 1055.3×615.7`). Figures labeled `3a6572b`—3.6M 1.5× wheel #1 (`2.86 ms`), VSync-locked drag `drawP95` (`4.20 / 4.14 ms`, with `inputP95 7.66–9.19 ms` reflecting 120 Hz DWM VSync pacing for 1:1 `SwapChain::Present`) and `--append` (`3.83 / 4.42 ms`)—come from the final 6-strip HiDPI rasterization and VSync drag re-runs.
+- **Memory accounting distinction**: The legacy `127.0–150.0 MiB` figure is peak RSS of an isolated Node process during continuous 1M-point append (excluding WebView2 renderer/GPU processes), whereas the `0.4.0` `83.62 MiB` (`87,681,472 B`) figure counts `recordingBytes` (column + four-level extrema index buffers only, excluding full process working set and GPU memory). Because the metrics differ, do not treat them as an apples-to-apples process RSS ratio.
+- **Platform coverage**: All measurements in this summary and below were collected on Windows x64; macOS and Linux are not covered.
 
 ## Reproducing a run
 
