@@ -15,7 +15,7 @@ if ($exe.PSIsContainer -or !$exe.Length -or $exe.VersionInfo.ProductVersion -cne
 }
 $base = Join-Path $Bundle "laPower_${Version}_$Platform"
 
-$candle = (Get-Command candle.exe -CommandType Application).Source
+$candle = (Get-Command candle.exe -CommandType Application | Select-Object -First 1).Source
 $wix = Split-Path -Parent $candle
 $object = Join-Path $Bundle 'installer.wixobj'
 & $candle -nologo -arch x64 "-dVersion=$Version" "-dExecutable=$Executable" -out $object scripts/windows/installer.wxs

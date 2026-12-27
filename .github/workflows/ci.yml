@@ -179,7 +179,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $env:PATH = "$env:WIX\bin;${env:ProgramFiles(x86)}\NSIS;$env:PATH"
+          $env:PATH = "$(Join-Path $env:WIX 'bin');${env:ProgramFiles(x86)}\NSIS;$env:PATH"
           ./scripts/windows.ps1 xtask dist
 
       - name: Build and verify native Unix packages
