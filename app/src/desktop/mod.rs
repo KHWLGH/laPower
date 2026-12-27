@@ -11,11 +11,13 @@ mod connection;
 mod dialog;
 mod files;
 mod input;
+mod menu;
 mod monitor;
 mod pd;
 mod preferences;
 mod protocol;
 mod reports;
+mod scroll;
 mod settings;
 mod shell;
 #[cfg(feature = "showcase")]
@@ -28,7 +30,9 @@ use crate::recording::{Recording, Values};
 use crate::AppState;
 use dialog::Panel;
 use gpui::{prelude::*, *};
+use menu::{Dropdown, PopupTrigger};
 use preferences::Preferences;
+use scroll::ScrollIntoView;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -85,11 +89,15 @@ struct Desktop {
     saved: Arc<preferences::Saved>,
     save_id: u64,
     skin: Skin,
+    default_mono: SharedString,
     size: Size<f32>,
     focus: FocusHandle,
+    dialog_focus: FocusHandle,
     page: Page,
     previous: Page,
     panel: Option<Panel>,
+    menu: Option<Dropdown>,
+    scroll_drag: Option<scroll::ScrollDrag>,
     form: dialog::Form,
     fields: input::Fields,
     notification: Option<String>,
@@ -141,6 +149,14 @@ impl Desktop {
         });
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
+        cx.observe_window_bounds(window, |this, _, cx| this.close_popups(cx))
+            .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.close_popups(cx);
+            }
+        })
+        .detach();
         cx.observe_window_visibility(window, |this, _, window, cx| {
             this.visible = window.is_visible();
             if this.visible && this.feed.dirty.load(Ordering::Acquire) {
@@ -165,6 +181,7 @@ impl Desktop {
             backend,
             feed,
             focus,
+            dialog_focus: cx.focus_handle(),
             connection: Default::default(),
             data: Recording::default(),
             live: None,
@@ -181,11 +198,14 @@ impl Desktop {
             saved: Default::default(),
             save_id: 0,
             skin: Skin::new(&prefs, window),
+            default_mono: default_mono(window),
             size: size(1280., 800.),
             page: Page::from_saved(prefs.text("activeView")),
             previous: Page::Monitor,
             prefs,
             panel: None,
+            menu: None,
+            scroll_drag: None,
             form: Default::default(),
             fields: Default::default(),
             notification: None,
@@ -218,13 +238,22 @@ impl Desktop {
         .detach();
     }
 
+    fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.notify_for(self.t("copied"), Duration::from_secs(2), cx);
+    }
+
     fn alert(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.notification = Some(message.into());
+        self.notify_for(message.into(), Duration::from_secs(8), cx);
+    }
+
+    fn notify_for(&mut self, message: String, duration: Duration, cx: &mut Context<Self>) {
+        self.notification = Some(message);
         self.notification_id += 1;
         let id = self.notification_id;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(8)).await;
+            cx.background_executor().timer(duration).await;
             let _ = this.update(cx, |this, cx| {
                 if this.notification_id == id {
                     this.notification = None;
@@ -377,7 +406,11 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.panel.is_none() && std::mem::take(&mut self.form.focus) {
-            let focus = self.focus.clone();
+            let focus = self
+                .form
+                .return_focus
+                .take()
+                .unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
         let mut s = Skin::new(&self.prefs, window);
@@ -409,11 +442,21 @@ impl Render for Desktop {
             .line_height(relative(1.32))
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                if !this.closing && this.panel.is_none() {
+                if !this.closing && this.panel.is_none() && this.menu.is_none() {
                     this.navigate(Page::Settings, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &QuitApplication, _, cx| this.request_close(cx)))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.menu.is_some() {
+                    let key = event.keystroke.key.as_str();
+                    this.menu_key(key, cx);
+                    if key != "tab" {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_move(cx.listener(Self::pointer_moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pointer_up))
@@ -425,8 +468,14 @@ impl Render for Desktop {
             .when_some(self.panel, |root, panel| {
                 root.child(self.dialog(panel, window, cx))
             })
+            .when_some(self.menu.as_ref(), |root, menu| {
+                root.child(menu.render(self, cx))
+            })
             .when_some(self.notification.clone(), |root, notice| {
                 root.child(self.toast(notice, cx))
+            })
+            .when(self.scroll_drag.is_some(), |root| {
+                root.child(self.scroll_overlay(cx))
             })
             .when(self.closing, |root| {
                 root.child(

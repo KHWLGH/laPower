@@ -182,8 +182,8 @@ impl Desktop {
             _ => "scanUnconfirmed",
         };
         col()
-            .bg(s.bg)
-            .p(s.p(11.))
+            .bg(s.panel)
+            .p(s.p(12.))
             .gap(s.p(5.))
             .child(s.label(self.t(source)))
             .when(!row.reason.is_empty(), |b| b.child(s.label(self.t(reason))))
@@ -208,67 +208,95 @@ impl Desktop {
             && PROTOCOLS.iter().any(|(id, _)| *id == result.id)
             && self.protocol.running.is_none();
         let mode = result.id.clone();
-        col()
-            .border_b_1()
-            .border_color(s.line)
-            .bg(s.panel)
-            .flex_none()
+        let expanded = self.protocol.evidence == Some(index);
+        let compact = self.size.width < 660. || (800.0..1040.0).contains(&self.size.width);
+        let mut title = row()
+            .reveal_on_tab(&self.protocol.controls_scroll)
+            .gap(s.p(8.))
+            .flex_wrap()
+            .min_h(s.p(31.))
+            .child(
+                div()
+                    .w(s.p(86.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(result.label.clone()),
+            )
             .child(
                 row()
-                    .min_h(s.p(44.))
-                    .px(s.p(10.))
-                    .gap(s.p(8.))
-                    .flex_wrap()
-                    .child(div().w(s.p(86.)).child(result.label.clone()))
-                    .child(
-                        div()
-                            .text_color(color)
-                            .w(s.p(85.))
-                            .child(self.t(state_key(result.state))),
-                    )
-                    .child(s.label(text).flex_1())
-                    .child(
-                        s.button(("evidence", index), "", self.t("scanEvidence"), Kind::Flat)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.protocol.evidence =
-                                    (this.protocol.evidence != Some(index)).then_some(index);
-                                cx.notify();
-                            })),
-                    )
-                    .when(selectable, |b| {
-                        b.child(
-                            s.button(
-                                ("use", index),
-                                "",
-                                self.t("triggerUseProtocol"),
-                                Kind::Plain,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.populate(&mode, 1, 5000, 3000);
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                    }),
+                    .min_w(s.p(if self.prefs.locale == "en" { 100. } else { 74. }))
+                    .child(s.badge(self.t(state_key(result.state)), color)),
+            );
+        if compact {
+            title = title.child(spacer());
+        } else {
+            title = title.child(s.label(text.clone()).flex_1().min_w_0());
+        }
+        let actions = row()
+            .gap(s.p(5.))
+            .child(
+                s.button(
+                    ("evidence", index),
+                    "",
+                    self.t("scanEvidence"),
+                    active(expanded),
+                )
+                .h(s.p(28.))
+                .px(s.p(8.))
+                .gap(s.p(4.))
+                .child(s.chevron(expanded))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.protocol.evidence = (!expanded).then_some(index);
+                    cx.notify();
+                })),
             )
-            .when(self.protocol.evidence == Some(index), |b| {
-                b.child(self.evidence(result))
-            })
+            .when(selectable, |b| {
+                b.child(
+                    s.button(
+                        ("use", index),
+                        "",
+                        self.t("triggerUseProtocol"),
+                        Kind::Plain,
+                    )
+                    .h(s.p(28.))
+                    .px(s.p(8.))
+                    .text_color(s.hot)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.populate(&mode, 1, 5000, 3000);
+                        cx.notify();
+                    })),
+                )
+            });
+        col()
+            .flex_none()
+            .border_t_1()
+            .border_color(s.grid)
+            .child(
+                col()
+                    .gap(s.p(4.))
+                    .px(s.p(12.))
+                    .py(s.p(6.))
+                    .child(title.child(actions))
+                    .when(compact && !text.is_empty(), |b| b.child(s.label(text))),
+            )
+            .when(expanded, |b| b.child(self.evidence(result)))
     }
 
     pub(super) fn detection_view(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let ready = self.control_ready(true);
-        let mut controls = row().gap(s.p(7.)).flex_wrap();
+        let mut controls = row()
+            .reveal_on_tab(&self.protocol.controls_scroll)
+            .gap(s.p(7.))
+            .flex_wrap();
         for (full, key) in [(false, "scan"), (true, "fullScan")] {
             controls = controls.child(
                 s.button(
                     key,
-                    "",
+                    if full { "" } else { "heart-pulse" },
                     self.t(key),
                     enabled(ready, if full { Kind::Plain } else { Kind::Primary }),
                 )
+                .when(!ready, |b| b.bg(s.panel).border_color(s.grid))
                 .when(ready, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.open(Panel::Scan(full), cx)))
                 }),
@@ -291,15 +319,25 @@ impl Desktop {
                 b.on_click(cx.listener(|this, _, _, cx| this.open_protocol_report(cx)))
             }),
         );
-        let mut content = col().gap(s.p(9.)).flex_none().child(controls).child(
-            div()
-                .text_color(s.danger)
-                .child(self.t("scanDisconnectLoad")),
+        let mut content = col().gap(s.p(11.)).flex_none().child(controls).child(
+            row()
+                .gap(s.p(7.))
+                .child(s.icon("info", 16.).text_color(s.danger))
+                .child(s.label(self.t("scanDisconnectLoad")).text_color(s.danger)),
         );
         let Some(report) = self.protocol.report.as_ref() else {
-            return content
-                .child(s.label(self.t("scanHint")))
-                .child(s.label(self.t("fullScanHint")));
+            for (title, hint) in [("scan", "scanHint"), ("fullScan", "fullScanHint")] {
+                content = content.child(
+                    col()
+                        .gap(s.p(6.))
+                        .p(s.p(14.))
+                        .rounded(s.p(9.))
+                        .bg(s.panel)
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(title)))
+                        .child(s.label(self.t(hint)).line_height(relative(1.55))),
+                );
+            }
+            return content;
         };
         content = content.child(
             row()
@@ -325,15 +363,29 @@ impl Desktop {
             );
         }
         for (heading, group) in GROUPS {
-            content = content.child(s.heading(self.t(heading)).mt(s.p(7.)));
-            for (index, result) in report
+            let mut results = report
                 .results
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| group.contains(&r.id.as_str()))
-            {
-                content = content.child(self.result_row(index, result, cx));
+                .peekable();
+            if results.peek().is_none() {
+                continue;
             }
+            content = content.child(
+                s.card()
+                    .flex_none()
+                    .rounded(s.p(9.))
+                    .child(
+                        div()
+                            .bg(s.panel)
+                            .px(s.p(12.))
+                            .py(s.p(8.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t(heading)),
+                    )
+                    .children(results.map(|(index, result)| self.result_row(index, result, cx))),
+            );
         }
         if !report.diagnostics.is_empty() {
             content = content

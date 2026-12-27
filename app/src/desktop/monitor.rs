@@ -3,6 +3,7 @@
 // For original project contributions; see COPYRIGHT.
 use super::*;
 use crate::recording::Stats;
+use menu::OptionRow;
 use shell::{duration, time_label, tip};
 
 pub(super) const RATES: [(u64, &str); 8] = [
@@ -47,13 +48,15 @@ impl Desktop {
             .button(
                 "record",
                 if self.recording { "pause" } else { "record" },
-                if self.size.width < 690. {
+                if self.size.width < if pd { 1040. } else { 690. } {
                     String::new()
                 } else {
                     self.t(key)
                 },
                 enabled(available, kind),
             )
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(!available, |b| b.bg(self.skin.hover))
             .tooltip(tip(self.t(if self.connection.connected() {
                 key
             } else {
@@ -64,65 +67,103 @@ impl Desktop {
             })
     }
 
+    fn rate_menu(&mut self, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let selected = RATES.iter().position(|&(ms, _)| ms == self.prefs.rate());
+        let items = RATES.map(|(ms, key)| OptionRow {
+            label: self.t(key),
+            detail: if ms < 1000 {
+                format!("{ms} ms")
+            } else {
+                format!("{} s", ms / 1000)
+            },
+            icon: "",
+            enabled: ms >= 10 || self.connection.high_rate(),
+            swatch: None,
+        });
+        self.show_menu("rate", anchor, items, selected, cx, |this, i, cx| {
+            let interval = RATES[i].0;
+            if interval != this.prefs.rate() {
+                this.change_rate(interval, cx);
+            }
+        });
+    }
+
     fn commands(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = self.skin;
         let compact = self.size.width
             < match self.prefs.locale {
-                "en" => 1250.,
-                "ja" => 1210.,
-                _ => 1070.,
+                "en" => 1240.,
+                "ja" => 1220.,
+                _ => 1040.,
             };
-        let mini = self.size.width < 790.;
+        let mini = self.size.width < 780.;
+        let tiny = self.size.width < 515.;
         let rate = shell::frequency(self.prefs.rate());
-        let data = !self.data.is_empty() && !self.files.busy;
-        let can_reset = !self.recording && !self.connection.busy && !self.files.importing;
+        let ready = !self.files.busy && !self.files.importing;
+        let data = ready && !self.data.is_empty();
+        let import = ready && !self.connection.busy;
+        let can_reset = !self.recording && import;
         let label = |key| if compact { String::new() } else { self.t(key) };
         let auto = self.prefs.values["autoPause"]["enabled"] == true;
+        let configure_pause = !auto && self.prefs.values["autoPause"]["basis"] == "none";
         let temp = self.connection.temp_on;
         let report = self.data.len() > 1 || self.reports.running();
-        let arrow = |key, panel| {
-            s.button(key, "chevron-down", "", Kind::Flat)
-                .px(s.p(2.))
-                .tooltip(tip(self.t(key)))
-                .on_click(cx.listener(move |this, _, _, cx| this.open(panel, cx)))
+        let split = |button: Stateful<Div>, key, panel, on: bool| {
+            let open = self.panel == Some(panel);
+            row()
+                .flex_none()
+                .rounded(s.p(7.))
+                .when(on || open, |b| b.bg(s.tint))
+                .child(button.pr(s.p(if tiny { 3. } else { 6. })))
+                .child(div().w(px(1.)).h(s.p(15.)).bg(if on || open {
+                    s.hot.opacity(0.28)
+                } else {
+                    s.line
+                }))
+                .child(
+                    s.button(key, "", "", active(open || on))
+                        .px(s.p(if tiny { 2. } else { 5. }))
+                        .child(s.chevron(open))
+                        .tooltip(tip(self.t(key)))
+                        .flyout(panel, cx),
+                )
         };
         s.toolbar()
             .id("record-bar")
             .overflow_x_scroll()
             .gap(s.p(if mini { 1. } else { 4. }))
+            .when(tiny, |b| b.px(s.p(5.)))
             .child(self.record_button(false, cx))
             .when(!compact, |b| {
                 b.child(s.label(self.t("sampleRate")).ml(s.p(6.)))
             })
             .child(
-                s.button("rate", "", rate, Kind::Plain)
-                    .child(s.icon("chevron-down", 12.))
+                self.select_button("rate", rate, !self.connection.busy)
+                    .min_w(s.p(if mini { 70. } else { 90. }))
+                    .when(tiny, |b| b.px(s.p(6.)).gap(s.p(5.)))
                     .tooltip(tip(self.t("sampleRate")))
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Rate, cx))),
+                    .when(!self.connection.busy, |b| b.on_popup(cx, Self::rate_menu)),
             )
-            .child(s.rule())
-            .child(
-                row()
-                    .child(
-                        s.button(
-                            "csv-out",
-                            "arrow-export",
-                            if mini {
-                                String::new()
-                            } else {
-                                self.t("exportCsv")
-                            },
-                            enabled(data, Kind::Flat),
-                        )
-                        .tooltip(tip(self.t("exportCsv")))
-                        .when(data, |b| {
-                            b.on_click(
-                                cx.listener(|this, _, _, cx| this.export_data(false, false, cx)),
-                            )
-                        }),
-                    )
-                    .child(arrow("exportOptions", Panel::Csv)),
-            )
+            .when(!tiny, |b| b.child(s.rule()))
+            .child(split(
+                s.button(
+                    "csv-out",
+                    "arrow-export",
+                    if mini {
+                        String::new()
+                    } else {
+                        self.t("exportCsv")
+                    },
+                    enabled(data, Kind::Flat),
+                )
+                .tooltip(tip(self.t("exportCsv")))
+                .when(data, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.export_data(false, false, cx)))
+                }),
+                "exportOptions",
+                Panel::Csv,
+                false,
+            ))
             .child(
                 s.button(
                     "report",
@@ -144,10 +185,12 @@ impl Desktop {
                     } else {
                         self.t("importCsv")
                     },
-                    enabled(!self.files.importing, Kind::Flat),
+                    enabled(import, Kind::Flat),
                 )
                 .tooltip(tip(self.t("importCsv")))
-                .on_click(cx.listener(|this, _, _, cx| this.pick_import(false, cx))),
+                .when(import, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.pick_import(false, cx)))
+                }),
             )
             .child(
                 s.button(
@@ -163,172 +206,194 @@ impl Desktop {
             )
             .child(spacer())
             .child(
-                s.button("display", "eye", label("display"), Kind::Flat)
-                    .tooltip(tip(self.t("display")))
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Display, cx))),
+                s.button(
+                    "display",
+                    "eye",
+                    label("display"),
+                    active(self.panel == Some(Panel::Display)),
+                )
+                .child(s.chevron(self.panel == Some(Panel::Display)))
+                .tooltip(tip(self.t("display")))
+                .flyout(Panel::Display, cx),
             )
-            .child(
-                row()
-                    .child(
-                        s.button("auto", "pause", label("autoPause"), active(auto))
-                            .tooltip(tip(self.t("autoPause")))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !auto && this.prefs.values["autoPause"]["basis"] == "none" {
-                                    this.open(Panel::AutoPause, cx);
-                                } else {
-                                    this.prefs.values["autoPause"]["enabled"] = (!auto).into();
-                                    this.save(cx);
-                                }
-                            })),
-                    )
-                    .child(arrow("autoPauseSettings", Panel::AutoPause)),
-            )
-            .child(
-                row()
-                    .child(
-                        s.button(
-                            "temp",
-                            "fire",
-                            label("temperatureService"),
-                            enabled(!self.connection.temp_busy, active(temp)),
-                        )
-                        .tooltip(tip(self.t("temperatureService")))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_temp(cx))),
-                    )
-                    .child(arrow("temperatureSettings", Panel::Temperature)),
-            )
+            .child(split(
+                s.button("auto", "pause", label("autoPause"), active(auto))
+                    .tooltip(tip(self.t("autoPause")))
+                    .when(configure_pause, |b| b.flyout(Panel::AutoPause, cx))
+                    .when(!configure_pause, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.prefs.values["autoPause"]["enabled"] = (!auto).into();
+                            this.save(cx);
+                        }))
+                    }),
+                "autoPauseSettings",
+                Panel::AutoPause,
+                auto,
+            ))
+            .child(split(
+                s.button(
+                    "temp",
+                    "fire",
+                    label("temperatureService"),
+                    enabled(!self.connection.temp_busy, active(temp)),
+                )
+                .tooltip(tip(self.t("temperatureService")))
+                .when(!self.connection.temp_busy, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.toggle_temp(cx)))
+                }),
+                "temperatureSettings",
+                Panel::Temperature,
+                temp,
+            ))
     }
 
-    fn reading(&self, i: usize, live: f64, stats: Stats, height: f32) -> Div {
+    fn reading(&self, i: usize, live: f64, stats: Stats, height: f32, width: f32) -> Div {
         let s = self.skin;
         let accent = s.colors[i];
         let digits = if i == 3 { 1 } else { 4 };
         let signed = i == 1 && self.prefs.flag("signedCurrent") && live.is_finite();
-        let limits = if i == 3 {
+        let labels = if self.prefs.locale != "ja" && i == 3 {
             ["minimumTemperature", "average", "maximumTemperature"]
         } else {
             ["minimum", "average", "maximum"]
         };
-        let labels = if self.prefs.locale == "ja" && i == 3 {
-            ["minimum", "average", "maximum"]
-        } else {
-            limits
-        };
-        let cap = if stats.count > 0 {
-            stats.max.abs().max(stats.min.abs())
-        } else {
-            0.
-        };
-        let fraction = if cap > 0. && live.is_finite() {
+        let cap = stats.max.abs().max(stats.min.abs());
+        let level = if stats.count > 0 && cap > 0. && live.is_finite() {
             (live.abs() / cap).min(1.) as f32
         } else {
             0.
         };
-        let mut metric = col()
-            .flex_none()
-            .h(s.p(height))
-            .justify_between()
-            .px(s.p(15.))
-            .py(s.p(9.))
-            .border_b_1()
-            .border_color(s.line)
-            .child(
-                row()
-                    .gap(s.p(7.))
-                    .child(div().bg(accent).w(s.p(3.)).h(s.p(12.)))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.t(LABELS[i])),
-                    )
-                    .child(spacer())
-                    .when(i == 3, |b| {
-                        b.child(s.label(self.t(if self.connection.temp_on {
-                            "connected"
-                        } else {
-                            "disconnected"
-                        })))
-                    })
-                    .when(signed, |b| {
-                        b.child(s.label(self.t(if live < 0. {
-                            "reverseCurrent"
-                        } else {
-                            "forwardCurrent"
-                        })))
-                    }),
-            )
-            .child(
-                row()
-                    .justify_end()
-                    .gap(s.p(10.))
-                    .when(signed, |b| {
-                        b.child(
-                            s.icon(
-                                if live < 0. {
-                                    "arrow-left"
-                                } else {
-                                    "arrow-right"
-                                },
-                                17.,
-                            )
-                            .text_color(accent),
-                        )
-                    })
-                    .child(
-                        div()
-                            .font_family(self.mono())
-                            .text_size(s.p(if height < 106. { 26. } else { 31. }))
-                            .line_height(s.p(32.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if live.is_finite() { s.text } else { s.muted })
-                            .child(value(live, digits)),
-                    )
-                    .child(
-                        div()
-                            .w(s.p(22.))
-                            .text_size(s.p(15.))
-                            .text_color(accent)
-                            .child(UNITS[i]),
-                    ),
-            )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        // The level meter is a single layout node even on a live feed.
-                        let step = (bounds.size.width + s.p(2.)) / 32.;
-                        let tick_size = size((step - s.p(2.)).max(px(1.)), bounds.size.height);
-                        for tick in 0..32 {
-                            let origin = point(bounds.left() + step * tick as f32, bounds.top());
-                            let color = if (tick as f32) < fraction * 32. {
-                                accent
-                            } else {
-                                s.line
-                            };
-                            window.paint_quad(fill(Bounds::new(origin, tick_size), color));
-                        }
-                    },
+        let compact = width < 225.;
+        let short = height < 110.;
+        let inline = height < 99.;
+        let icon = ["flash", "heart-pulse", "plug-connected", "fire"][i];
+        let title = row()
+            .gap(s.p(if inline { 4. } else { 6. }))
+            .when(!inline || !compact, |b| {
+                b.child(
+                    row()
+                        .flex_none()
+                        .justify_center()
+                        .size(s.p(if short { 20. } else { 23. }))
+                        .rounded(s.p(7.))
+                        .bg(accent.opacity(0.11))
+                        .child(s.icon(icon, 16.).text_color(accent)),
                 )
-                .w_full()
-                .h(s.p(3.))
-                .flex_none(),
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(inline && compact, |b| {
+                        b.text_color(accent).text_size(s.p(12.))
+                    })
+                    .child(self.t(LABELS[i])),
+            )
+            .child(spacer())
+            .when(i == 3, |b| {
+                let on = self.connection.temp_on;
+                b.child(s.dot(if on { s.good } else { s.faint }))
+                    .when(!compact && !inline, |b| {
+                        b.child(s.label(self.t(if on { "connected" } else { "disconnected" })))
+                    })
+            })
+            .when(signed, |b| {
+                b.child(
+                    s.icon(
+                        if live < 0. {
+                            "arrow-left"
+                        } else {
+                            "arrow-right"
+                        },
+                        16.,
+                    )
+                    .text_color(accent),
+                )
+                .when(!compact && !inline, |b| {
+                    b.child(s.label(self.t(if live < 0. {
+                        "reverseCurrent"
+                    } else {
+                        "forwardCurrent"
+                    })))
+                })
+            });
+        let number = value(live, digits);
+        let available = if inline {
+            width - if compact { 98. } else { 130. }
+        } else {
+            width - 62.
+        };
+        let font_size = (available / (number.chars().count() as f32 * 0.62)).min(if inline {
+            20.
+        } else if short {
+            24.
+        } else {
+            29.
+        });
+        let reading = row()
+            .flex_none()
+            .gap(s.p(if inline { 4. } else { 7. }))
+            .child(
+                div()
+                    .font_family(self.mono())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(s.p(font_size))
+                    .line_height(s.p(font_size + 3.))
+                    .text_color(if live.is_finite() { s.text } else { s.faint })
+                    .child(number),
+            )
+            .child(
+                div()
+                    .text_color(accent)
+                    .text_size(s.p(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(UNITS[i]),
             );
-        let mut strip = row().w_full().justify_between().text_size(s.p(12.));
+        let meter = div()
+            .h(s.p(3.))
+            .flex_none()
+            .rounded_full()
+            .bg(accent.opacity(0.12))
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(level))
+                    .rounded_full()
+                    .bg(accent.opacity(0.83)),
+            );
+        let mut strip =
+            row()
+                .w_full()
+                .justify_between()
+                .text_size(s.p(if compact { 11. } else { 12. }));
         for (n, reading) in [stats.min, stats.mean(), stats.max].into_iter().enumerate() {
             strip = strip.child(
                 col()
                     .when(n == 1, |b| b.items_center())
                     .when(n == 2, |b| b.items_end())
-                    .child(s.label(self.t(labels[n])).text_size(s.p(10.5)))
+                    .child(s.label(self.t(labels[n])).text_size(s.p(11.)))
                     .child(
                         div()
                             .font_family(self.mono())
+                            .text_color(if stats.count > 0 { s.text } else { s.faint })
                             .child(value(reading, digits.min(3))),
                     ),
             );
         }
-        metric = metric.child(strip);
-        metric
+        let card = s
+            .card()
+            .flex_none()
+            .h(s.p(height))
+            .justify_between()
+            .px(s.p(if compact { 10. } else { 14. }))
+            .py(s.p(if short { 5. } else { 8. }));
+        let card = if inline {
+            card.child(title.child(reading))
+        } else {
+            card.child(title).child(reading)
+        };
+        card.child(meter).child(strip)
     }
 
     pub(super) fn readings(&self) -> Values {
@@ -350,22 +415,26 @@ impl Desktop {
             .map(|(_, s)| *s)
             .unwrap_or_else(|| self.data.summary.readings());
         let live = self.readings();
-        let height = ((self.size.height - 304.) / 4.).clamp(103., 139.);
+        let compact = self.size.height < 735.;
+        let gap = if compact { 6. } else { 8. };
+        let height = ((self.size.height - 155. - 4. * gap - if compact { 136. } else { 151. })
+            / 4.)
+            .clamp(71., 158.);
         let mut side = col()
             .id("readings")
             .h_full()
             .w(s.p(width))
             .flex_none()
+            .gap(s.p(gap))
             .overflow_y_scroll()
-            .bg(s.panel)
-            .children((0..4).map(|i| self.reading(i, live[i], stats.signals[i], height)));
-        let mut energy = col()
+            .track_scroll(&self.chart.readings_scroll)
+            .children((0..4).map(|i| self.reading(i, live[i], stats.signals[i], height, width)));
+        let mut energy = s
+            .card()
             .gap(s.p(5.))
-            .px(s.p(15.))
-            .py(s.p(10.))
-            .flex_none()
-            .border_b_1()
-            .border_color(s.line);
+            .px(s.p(13.))
+            .py(s.p(if compact { 8. } else { 11. }))
+            .flex_none();
         for (key, reading, unit) in [
             ("energy", value(stats.energy.wh, 4), "Wh"),
             ("capacity", value(stats.energy.mah, 2), "mAh"),
@@ -385,30 +454,38 @@ impl Desktop {
                     .child(s.label(unit).flex_none().whitespace_nowrap().w(s.p(32.))),
             );
         }
-        side = side.child(energy);
+
         let mut signals = col()
-            .px(s.p(15.))
-            .py(s.p(9.))
-            .gap(s.p(6.))
+            .mt(s.p(if compact { 1. } else { 4. }))
+            .pt(s.p(if compact { 5. } else { 8. }))
+            .border_t_1()
+            .border_color(s.grid)
+            .gap(s.p(if compact { 3. } else { 5. }))
             .flex_none()
             .child(s.label(self.t("signals")));
         for i in [4, 6] {
-            signals = signals.child(row().gap(s.p(14.)).children([i, i + 1].map(|channel| {
+            signals = signals.child(
                 row()
-                    .flex_1()
-                    .gap(s.p(3.))
-                    .font_family(self.mono())
-                    .child(
-                        div()
-                            .text_color(s.colors[channel])
-                            .child(self.t(LABELS[channel])),
-                    )
-                    .child(spacer())
-                    .child(value(live[channel], 2))
-                    .child(s.label("V"))
-            })));
+                    .gap(s.p(if width < 225. { 8. } else { 16. }))
+                    .children([i, i + 1].map(|channel| {
+                        row()
+                            .flex_1()
+                            .gap(s.p(3.))
+                            .text_size(s.p(if width < 225. { 11. } else { 12. }))
+                            .font_family(self.mono())
+                            .child(
+                                div()
+                                    .text_color(s.colors[channel])
+                                    .child(self.t(LABELS[channel])),
+                            )
+                            .child(spacer())
+                            .child(value(live[channel], 2))
+                            .child(s.label("V"))
+                    })),
+            );
         }
-        side.child(signals)
+        side = side.child(energy.child(signals));
+        side
     }
 
     fn legend(&self, cx: &mut Context<Self>) -> Div {
@@ -425,8 +502,8 @@ impl Desktop {
                 .gap(s.p(if tiny { 3. } else { 6. }))
                 .child(
                     div()
-                        .w(s.p(if tiny { 8. } else { 15. }))
-                        .h(s.p(3.))
+                        .size(s.p(if tiny { 6. } else { 8. }))
+                        .rounded_full()
                         .bg(s.colors[i]),
                 )
                 .child(if narrow && i < 4 {
@@ -438,11 +515,9 @@ impl Desktop {
         row()
             .flex_none()
             .gap(s.p(if tiny { 3. } else { 8. }))
-            .min_h(s.p(if tiny { 37. } else { 45. }))
-            .px(s.p(if tiny { 4. } else { 12. }))
-            .border_b_1()
-            .border_color(s.line)
-            .child(spacer())
+            .min_h(s.p(if tiny { 37. } else { 48. }))
+            .px(s.p(if tiny { 5. } else { 16. }))
+            .text_color(s.muted)
             .child(
                 row()
                     .flex_wrap()
@@ -461,6 +536,8 @@ impl Desktop {
             .child(spacer())
             .child(
                 row()
+                    .rounded(s.p(7.))
+                    .bg(s.panel)
                     .child(
                         s.button(
                             "mark",
@@ -478,17 +555,11 @@ impl Desktop {
                         }),
                     )
                     .child(
-                        s.button(
-                            "marker-list",
-                            "chevron-down",
-                            "",
-                            enabled(has_marks, Kind::Flat),
-                        )
-                        .px(s.p(3.))
-                        .tooltip(tip(self.t("markerList")))
-                        .when(has_marks, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.open(Panel::Markers, cx)))
-                        }),
+                        s.button("marker-list", "", "", enabled(has_marks, Kind::Flat))
+                            .child(s.chevron(self.panel == Some(Panel::Markers)))
+                            .px(s.p(5.))
+                            .tooltip(tip(self.t("markerList")))
+                            .when(has_marks, |b| b.flyout(Panel::Markers, cx)),
                     ),
             )
     }
@@ -515,8 +586,11 @@ impl Desktop {
         };
         let short = self.size.height < 390.;
         let timeline = col()
-            .px(s.p(12.))
-            .pb(s.p(if short { 5. } else { 12. }))
+            .px(s.p(16.))
+            .pt(s.p(if short { 3. } else { 10. }))
+            .border_t_1()
+            .border_color(s.grid)
+            .pb(s.p(if short { 6. } else { 13. }))
             .gap(s.p(7.))
             .flex_none()
             .when(!short, |b| {
@@ -543,27 +617,38 @@ impl Desktop {
                 .flex()
                 .min_h_0()
                 .flex_1()
+                .p(s.p(if short { 5. } else { 12. }))
                 .child(self.sidebar(width))
+                .child(s.scrollbar(&self.chart.readings_scroll, cx))
                 .child(
-                    div()
+                    row()
                         .id("readings-drag")
+                        .justify_center()
                         .flex_none()
-                        .w(s.p(5.))
+                        .w(s.p(if short { 6. } else { 12. }))
                         .h_full()
-                        .bg(s.bg)
                         .cursor(CursorStyle::ResizeColumn)
                         .tooltip(tip(self.t("adjustReadings")))
-                        .hover(move |b| b.bg(s.hot))
+                        .group("resize-readings")
+                        .child(
+                            div()
+                                .w(s.p(3.))
+                                .h(s.p(34.))
+                                .rounded_full()
+                                .bg(s.faint.opacity(0.45))
+                                .group_hover("resize-readings", move |b| b.bg(s.hot)),
+                        )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, _, _| this.resize_readings()),
+                            cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                                this.resize_readings(e.position.x, width)
+                            }),
                         ),
                 )
                 .child(
-                    col()
+                    s.card()
                         .flex_1()
                         .min_w_0()
-                        .bg(s.raised)
                         .child(self.legend(cx))
                         .child(plot)
                         .child(timeline),

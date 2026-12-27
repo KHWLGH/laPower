@@ -2,6 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // For original project contributions; see COPYRIGHT.
 use super::*;
+use menu::OptionRow;
+use std::sync::LazyLock;
+
+pub(super) static APP_ICON: LazyLock<Arc<RenderImage>> = LazyLock::new(|| {
+    let mut icon = image::load_from_memory(include_bytes!("../../icons/128x128@2x.png"))
+        .expect("built-in application icon")
+        .into_rgba8();
+    for pixel in icon.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new([image::Frame::new(icon)]))
+});
 
 pub(super) const SHORTCUTS: [(&str, &str); 6] = [
     ("record", "shortcutRecord"),
@@ -83,14 +95,20 @@ fn binding(key: &Keystroke) -> Option<String> {
 struct Tip(String);
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let unit = window.rem_size() / 16.;
         div()
-            .text_size(px(12.))
+            .text_size(unit * 12.)
+            .line_height(relative(1.4))
             .text_color(rgb(0xffffff))
-            .px(px(8.))
-            .py(px(5.))
-            .bg(rgb(0x202526))
-            .rounded(px(3.))
+            .px(unit * 9.)
+            .py(unit * 6.)
+            .max_w((unit * 350.).min(window.viewport_size().width - unit * 24.))
+            .bg(rgb(0x1a2440))
+            .border_1()
+            .border_color(rgb(0x394560))
+            .rounded(unit * 6.)
+            .shadow_md()
             .child(self.0.clone())
     }
 }
@@ -100,13 +118,58 @@ pub(super) fn tip(message: String) -> impl Fn(&mut Window, &mut App) -> AnyView 
 }
 
 impl Desktop {
+    fn device_menu(&mut self, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let mut items = self
+            .connection
+            .devices
+            .iter()
+            .map(|device| OptionRow::from(device.display_name.clone()))
+            .collect::<Vec<_>>();
+        let selected = (!items.is_empty()).then_some(self.connection.selected);
+        if items.is_empty() {
+            items.push(OptionRow {
+                enabled: false,
+                ..self
+                    .t("noDevice")
+                    .trim_matches(['-', ' '])
+                    .to_owned()
+                    .into()
+            });
+        }
+        let refresh = items.len();
+        items.push(OptionRow {
+            icon: "arrow-clockwise",
+            ..self.t("refreshDevices").into()
+        });
+        self.show_menu(
+            "device-menu",
+            anchor,
+            items,
+            selected,
+            cx,
+            move |this, i, cx| {
+                if i == refresh {
+                    this.refresh_devices(cx);
+                } else if !this.connection.connected() && i < this.connection.devices.len() {
+                    this.connection.selected = i;
+                }
+            },
+        );
+    }
+
     pub(super) fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let compact = self.size.width < 860.;
+        let compact = self.size.width
+            < if self.prefs.locale == "en" {
+                980.
+            } else {
+                895.
+            };
         let mini = self.size.width < 690.;
         let connected = self.connection.connected();
         let available = !connected && !self.connection.busy && !self.connection.scanning;
-        let status = if connected { s.good } else { s.muted };
+        let expanded = self.menu.as_ref().is_some_and(|m| m.id == "device-menu");
+        let status = if connected { s.good } else { s.faint };
         let device = self
             .connection
             .device()
@@ -125,14 +188,34 @@ impl Desktop {
         ];
         let mut bar = row()
             .flex_none()
-            .h(s.p(42.))
+            .h(s.p(50.))
             .w_full()
             .bg(s.raised)
             .border_b_1()
-            .border_color(s.line)
-            .pl(s.p(if cfg!(target_os = "macos") { 82. } else { 6. }))
-            .pr(s.p(3.))
-            .gap(s.p(3.));
+            .border_color(s.grid)
+            .pl(s.p(if cfg!(target_os = "macos") {
+                82.
+            } else if mini {
+                4.
+            } else {
+                12.
+            }))
+            .gap(s.p(if mini { 1. } else { 3. }))
+            .when(self.size.width >= 1080., |bar| {
+                bar.child(
+                    row()
+                        .gap(s.p(7.))
+                        .mr(s.p(12.))
+                        .flex_none()
+                        .child(img(APP_ICON.clone()).size(s.p(25.)))
+                        .child(
+                            div()
+                                .text_size(s.p(17.))
+                                .font_weight(FontWeight::BOLD)
+                                .child("laPower"),
+                        ),
+                )
+            });
         for (page, key, icon) in pages {
             let selected = self.page == page;
             bar = bar.child(
@@ -140,15 +223,24 @@ impl Desktop {
                     .id(key)
                     .flex_none()
                     .gap(s.p(7.))
-                    .px(s.p(if compact { 9. } else { 15. }))
-                    .h_full()
+                    .px(s.p(if compact { 8. } else { 13. }))
+                    .h(s.p(33.))
                     .cursor_pointer()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(s.p(14.))
-                    .border_b_2()
-                    .border_color(if selected { s.hot } else { transparent_black() })
-                    .text_color(if selected { s.text } else { s.muted })
-                    .hover(move |b| b.bg(s.hover))
+                    .focusable()
+                    .tab_stop(true)
+                    .rounded(s.p(8.))
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_size(s.p(13.5))
+                    .text_color(if selected { s.hot } else { s.muted })
+                    .when(selected, |b| b.bg(s.tint))
+                    .when(!selected, |b| {
+                        b.hover(move |b| b.bg(s.hover).text_color(s.text))
+                    })
+                    .focus_visible(move |b| b.bg(s.tint).text_color(s.hot))
                     .child(
                         s.icon(icon, 18.)
                             .text_color(if selected { s.hot } else { s.muted }),
@@ -161,6 +253,7 @@ impl Desktop {
         bar = bar
             .child(
                 spacer()
+                    .min_w(s.p(if mini { 6. } else { 26. }))
                     .h_full()
                     .window_control_area(WindowControlArea::Drag)
                     .when(!cfg!(windows), |b| {
@@ -184,16 +277,26 @@ impl Desktop {
                 row()
                     .id("device-menu")
                     .min_w_0()
-                    .max_w(s.p(if compact { 162. } else { 260. }))
+                    .max_w(s.p(if compact { 168. } else { 275. }))
                     .gap(s.p(8.))
-                    .px(s.p(10.))
-                    .h(s.p(29.))
-                    .rounded(s.p(3.))
-                    .bg(s.bg)
+                    .px(s.p(11.))
+                    .h(s.p(32.))
+                    .rounded(s.p(7.))
+                    .bg(s.panel)
+                    .border_1()
+                    .border_color(if expanded { s.hot } else { s.line })
+                    .tooltip(tip(if connected {
+                        device.clone()
+                    } else {
+                        self.t("selectDevice")
+                    }))
                     .when(available, |b| {
                         b.cursor_pointer()
-                            .hover(move |b| b.bg(s.hover))
-                            .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Devices, cx)))
+                            .focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |b| b.border_color(s.hot))
+                            .hover(move |b| b.bg(s.hover).border_color(s.faint))
+                            .on_popup(cx, Self::device_menu)
                     })
                     .child(s.dot(status))
                     .child(
@@ -203,7 +306,7 @@ impl Desktop {
                             .text_color(if connected { s.text } else { s.muted })
                             .child(device),
                     )
-                    .when(!connected, |b| b.child(s.icon("chevron-down", 12.))),
+                    .when(!connected, |b| b.child(s.chevron(expanded))),
             )
             .child(
                 s.button(
@@ -218,7 +321,7 @@ impl Desktop {
             .child(
                 s.button("device-info", "info", "", Kind::Flat)
                     .tooltip(tip(self.t("deviceInfo")))
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Panel::Info, cx))),
+                    .flyout(Panel::Info, cx),
             )
             .child(
                 s.button(
@@ -297,7 +400,7 @@ impl Desktop {
                         .flex_none()
                         .justify_center()
                         .h_full()
-                        .w(s.p(if mini { 28. } else { 40. }))
+                        .w(s.p(if mini { 26. } else { 42. }))
                         .window_control_area(kind)
                         .when(client_controls, |b| {
                             b.on_click(cx.listener(move |this, _, w, cx| match kind {
@@ -340,7 +443,7 @@ impl Desktop {
             "disconnected"
         };
         let color = if self.recording {
-            s.hot
+            s.danger
         } else if self.connection.connected() {
             s.good
         } else {
@@ -373,12 +476,12 @@ impl Desktop {
             .when(!connected, |b| b.child(s.dot(color)))
             .child(self.t(state));
         let mut bar = row()
-            .h(s.p(29.))
+            .h(s.p(32.))
             .flex_none()
             .w_full()
             .gap(s.p(10.))
             .px(s.p(14.))
-            .bg(s.panel)
+            .bg(s.raised)
             .border_t_1()
             .border_color(s.line)
             .text_size(s.p(12.))
@@ -437,12 +540,29 @@ impl Desktop {
                 return;
             }
         }
+        if key.key == "tab" && !matches!(self.panel, Some(Panel::Shortcut(_))) {
+            if key.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            if self.panel.is_some() && !self.dialog_focus.contains_focused(window, cx) {
+                self.dialog_focus.focus(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if event.is_held {
             return;
         }
         if key.key == "escape" {
             if self.panel.is_some() {
                 self.dismiss(cx);
+                if let Some(focus) = self.form.return_focus.take() {
+                    self.form.focus = false;
+                    focus.focus(window, cx);
+                    return;
+                }
             } else if self.page == Page::Settings {
                 self.navigate(self.previous, window, cx);
             } else {
@@ -460,7 +580,9 @@ impl Desktop {
             return;
         }
         if let Some(panel) = self.panel {
-            if key.key == "enter" {
+            if key.key == "enter"
+                && (self.dialog_focus.is_focused(window) || self.editing(window, cx))
+            {
                 self.accept(panel, cx);
             }
             return;
@@ -505,7 +627,7 @@ impl Desktop {
             .bottom(s.p(39.))
             .max_w(s.p(self.size.width.min(490.) - 32.))
             .bg(s.raised)
-            .rounded(s.p(4.))
+            .rounded(s.p(10.))
             .border_1()
             .border_color(s.line)
             .border_l_2()

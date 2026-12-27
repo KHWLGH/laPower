@@ -15,7 +15,10 @@ type Rect = Bounds<Pixels>;
 
 #[derive(Clone, Copy)]
 enum Gesture {
-    Resize,
+    Resize {
+        from: Pixels,
+        width: f32,
+    },
     Pan {
         from: Pixels,
         window: Axis,
@@ -37,6 +40,7 @@ pub(super) struct Chart {
     pinned: bool,
     pub(super) plot: Rc<Cell<Rect>>,
     pub(super) overview: Rc<Cell<Rect>>,
+    pub(super) readings_scroll: ScrollHandle,
     buffer: Rc<RefCell<paint::Buffer>>,
     dragging: Option<Gesture>,
     pub(super) frozen: Option<Summary>,
@@ -183,8 +187,8 @@ impl Desktop {
         );
     }
 
-    pub(super) fn resize_readings(&mut self) {
-        self.chart.dragging = Some(Gesture::Resize);
+    pub(super) fn resize_readings(&mut self, from: Pixels, width: f32) {
+        self.chart.dragging = Some(Gesture::Resize { from, width });
     }
 
     pub(super) fn pointer_moved(
@@ -193,7 +197,15 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.panel.is_some() {
+        if self.panel.is_some() || self.menu.is_some() {
+            return;
+        }
+        if self.page == Page::Settings {
+            if event.pressed_button == Some(MouseButton::Left) {
+                self.drag_slider(event.position.x, cx);
+            } else {
+                self.finish_slider(cx);
+            }
             return;
         }
         if self.page == Page::Pd {
@@ -212,8 +224,8 @@ impl Desktop {
         let (a, b) = chart.overview_range(&self.data);
         let mouse_time = a + (b - a) * fraction(x, chart.overview.get());
         match chart.dragging {
-            Some(Gesture::Resize) => {
-                let width = f32::from(x) / self.skin.scale;
+            Some(Gesture::Resize { from, width }) => {
+                let width = width + f32::from(x - from) / self.skin.scale;
                 self.prefs.values["realtimePanelWidth"] = width.round().clamp(200., 360.).into();
             }
             Some(Gesture::Start { end, offset }) => {
@@ -275,7 +287,7 @@ impl Desktop {
 
     fn finish_gesture(&mut self, cx: &mut Context<Self>) {
         if let Some(gesture) = self.chart.dragging.take() {
-            if matches!(gesture, Gesture::Resize) {
+            if matches!(gesture, Gesture::Resize { .. }) {
                 self.save(cx);
             }
             if self.chart.last_wheel.is_none() {
@@ -286,9 +298,19 @@ impl Desktop {
         }
     }
 
-    pub(super) fn pointer_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pointer_up(
+        &mut self,
+        event: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scroll_drag.take().is_some() {
+            cx.notify();
+        }
         self.finish_gesture(cx);
-        self.pd.resizing = false;
+        self.drag_slider(event.position.x, cx);
+        self.finish_slider(cx);
+        self.pd.resize_start = None;
     }
 
     fn begin_gesture(&mut self, event: &MouseDownEvent, overview: bool, cx: &mut Context<Self>) {
@@ -439,7 +461,7 @@ impl Desktop {
         };
         let buffer = self.chart.buffer.clone();
         let mut frame = paint::Frame::new(self, overview);
-        if !overview && !matches!(self.chart.dragging, Some(Gesture::Resize)) {
+        if !overview && !matches!(self.chart.dragging, Some(Gesture::Resize { .. })) {
             frame.prepare(self, &data, scale);
         }
         let empty = !overview && data.is_empty();
@@ -450,11 +472,16 @@ impl Desktop {
             .min_h_0()
             .overflow_hidden()
             .when(overview, |b| {
-                b.h(s.p(if self.size.height < 390. { 24. } else { 45. }))
+                b.h(s.p(if self.size.height < 390. { 24. } else { 43. }))
                     .flex_none()
-                    .cursor(CursorStyle::ResizeLeftRight)
+                    .when(self.data.len() > 1, |b| {
+                        b.cursor(CursorStyle::ResizeLeftRight)
+                    })
             })
-            .when(!overview, |b| b.flex_1().cursor(CursorStyle::Crosshair))
+            .when(!overview, |b| {
+                b.flex_1()
+                    .when(!empty, |b| b.cursor(CursorStyle::Crosshair))
+            })
             .on_scroll(cx.listener(move |this, e, window, cx| this.wheel(e, overview, window, cx)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -478,14 +505,51 @@ impl Desktop {
                         .size_full()
                         .items_center()
                         .justify_center()
-                        .gap(s.p(7.))
-                        .when(self.size.height > 400., |b| {
-                            b.child(s.icon("heart-pulse", 36.).text_color(s.hot))
-                        })
-                        .child(s.heading(self.t("noDataYet")))
-                        .when(self.size.width >= 620., |b| {
-                            b.child(s.label(self.t("startHint")))
-                        }),
+                        .child(
+                            col()
+                                .items_center()
+                                .gap(s.p(8.))
+                                .px(s.p(if self.size.width >= 720. { 32. } else { 12. }))
+                                .py(s.p(if self.size.height >= 520. { 24. } else { 10. }))
+                                .bg(s.raised)
+                                .rounded(s.p(15.))
+                                .when(self.size.height >= 510., |b| {
+                                    b.child(s.empty_icon("heart-pulse"))
+                                })
+                                .child(s.heading(self.t("noDataYet")))
+                                .when(self.size.width >= 665. && self.size.height > 410., |b| {
+                                    b.child(s.label(self.t(if self.connection.connected() {
+                                        "startRecording"
+                                    } else {
+                                        "startHint"
+                                    })))
+                                })
+                                .when(self.size.height >= 540., |b| {
+                                    b.child(
+                                        s.button(
+                                            "empty-import",
+                                            "arrow-download",
+                                            self.t("importCsv"),
+                                            enabled(
+                                                !self.files.importing && !self.files.busy,
+                                                Kind::Plain,
+                                            ),
+                                        )
+                                        .mt(s.p(6.))
+                                        .when(
+                                            !self.files.importing && !self.files.busy,
+                                            |b| {
+                                                b.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation()
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.pick_import(false, cx)
+                                                }))
+                                            },
+                                        ),
+                                    )
+                                }),
+                        ),
                 )
             })
     }

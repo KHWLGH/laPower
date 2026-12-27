@@ -128,21 +128,38 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let s = self.skin;
-        let mut items = row().flex_wrap().gap(s.p(5.));
-        for (i, &(label, option)) in choices.iter().enumerate() {
-            let current = self.reports.options == Some(option);
-            items = items.child(
-                s.button((key, i), "", self.t(label), active(current))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.set_report_options(option, cx)),
-                    ),
-            );
-        }
+        let selected = choices
+            .iter()
+            .position(|(_, option)| self.reports.options == Some(*option))
+            .unwrap_or_default();
+        let label = self.t(choices[selected].0);
+        let options = choices
+            .iter()
+            .map(|(name, option)| (self.t(name), *option))
+            .collect::<Vec<_>>();
         row()
+            .reveal_on_tab(&self.form.scroll)
             .gap(s.p(8.))
             .flex_wrap()
-            .child(s.label(self.t(key)).w(s.p(115.)))
-            .child(items)
+            .justify_between()
+            .child(self.t(key))
+            .child(self.select_button(key, label, true).w(s.p(236.)).on_popup(
+                cx,
+                move |this, anchor, cx| {
+                    let labels = options.iter().map(|(name, _)| name.clone());
+                    let values = options.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+                    this.show_menu(
+                        key,
+                        anchor,
+                        labels,
+                        Some(selected),
+                        cx,
+                        move |this, index, cx| {
+                            this.set_report_options(values[index], cx);
+                        },
+                    );
+                },
+            ))
     }
 
     pub(super) fn report_options(&mut self, protocol: bool, cx: &mut Context<Self>) -> Div {
@@ -375,8 +392,10 @@ impl Desktop {
                     ))
                     .child(
                         row()
+                            .reveal_on_tab(&self.form.scroll)
                             .gap(s.p(8.))
-                            .child(s.label(self.t("videoDuration")))
+                            .justify_between()
+                            .child(self.t("videoDuration"))
                             .child(self.field(
                                 "videoDuration",
                                 o.duration_s.to_string(),
@@ -397,6 +416,7 @@ impl Desktop {
                 form = form.child(s.label(hint));
             }
             let mut series = row()
+                .reveal_on_tab(&self.form.scroll)
                 .flex_wrap()
                 .gap(s.p(12.))
                 .child(s.label(self.t("videoSeriesGroup")));
@@ -438,6 +458,7 @@ impl Desktop {
                 }));
             form = form.child(series).child(
                 row()
+                    .reveal_on_tab(&self.form.scroll)
                     .flex_wrap()
                     .gap(s.p(18.))
                     .child(markers)
@@ -473,7 +494,7 @@ impl Desktop {
             "videoStart"
         };
         form.child(
-            row().justify_end().child(
+            row().reveal_on_tab(&self.form.scroll).justify_end().child(
                 s.button(
                     "report-start",
                     "arrow-export",

@@ -108,6 +108,8 @@ pub(super) struct Protocol {
     pub report: Option<DetectionReport>,
     pub scan_meta: String,
     evidence: Option<usize>,
+    controls_scroll: ScrollHandle,
+    history_scroll: ScrollHandle,
     advanced: bool,
     pub(super) pdm: bool,
     pub(super) context: TriggerContext,
@@ -535,6 +537,7 @@ impl Desktop {
 
     fn populate(&mut self, mode: &str, position: u8, voltage: u32, current: u32) {
         self.protocol.id_for(mode);
+        self.protocol.controls_scroll.set_offset(Point::default());
         self.protocol.position = position;
         self.protocol.voltage = voltage;
         self.protocol.current = current;

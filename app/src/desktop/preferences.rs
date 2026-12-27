@@ -12,7 +12,7 @@ const IDENTIFIER: &str = "io.github.khwlgh.lapower";
 
 type Messages = BTreeMap<String, String>;
 
-static DEFAULTS: LazyLock<Value> =
+pub(super) static DEFAULTS: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../assets/defaults.json")).unwrap());
 
 fn messages(locale: &str) -> &'static Messages {

@@ -7,9 +7,11 @@ use super::*;
 use crate::pd_capture::{self, PdEvent, PdImportEvent, PdLog, PAGE};
 use crate::recording::csv::system_time;
 use serde::ser::{SerializeMap, Serializer};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 const PD_SOFT_CAP: usize = 500_000;
 
@@ -160,7 +162,8 @@ impl Messages {
 pub(super) struct Analysis {
     pub generation: u64,
     pub log: Messages,
-    pub resizing: bool,
+    pub resize_start: Option<(Point<Pixels>, f32)>,
+    body: Rc<Cell<Bounds<Pixels>>>,
     horizon: Option<u64>,
     fetching: bool,
     pub loading: bool,
@@ -176,6 +179,7 @@ pub(super) struct Analysis {
     detail: Option<Value>,
     split: f32,
     scroll: UniformListScrollHandle,
+    detail_scroll: ScrollHandle,
 }
 
 impl Default for Analysis {
@@ -183,7 +187,8 @@ impl Default for Analysis {
         Self {
             generation: 0,
             log: Messages::default(),
-            resizing: false,
+            resize_start: None,
+            body: Default::default(),
             horizon: None,
             fetching: false,
             loading: false,
@@ -198,6 +203,7 @@ impl Default for Analysis {
             detail: None,
             split: 0.55,
             scroll: Default::default(),
+            detail_scroll: Default::default(),
         }
     }
 }
@@ -502,6 +508,9 @@ impl Desktop {
         let item = self.pd.log.get(index);
         if item.event.divider {
             return;
+        }
+        if self.pd.selected != Some(index) {
+            self.pd.detail_scroll.set_offset(Point::default());
         }
         self.pd.selected = Some(index);
         self.pd.detail = item.meta.clone().or_else(|| {

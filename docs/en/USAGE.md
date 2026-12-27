@@ -39,6 +39,8 @@ On the left are `Monitor`, `PD analysis`, and `Protocol control`; on the right a
 
 Narrow windows collapse labels to icons (hover to read names); lower `UI scale` in Settings if controls feel crowded.
 
+Click a selector to open its menu. A check mark identifies the current value. You can also press `Tab` to focus the selector, `↓` to open it, `↑` / `↓` to move, and `Enter` to select. Press `Esc` to close the menu and again to close its panel. Scroll long lists with the wheel or drag the scrollbar on the right.
+
 ### Device connection and information
 
 The info icon between Refresh and Connect opens model, `VID`, `PID`, `SN`, and device notes (preferring the connected device, otherwise the selected device, without requiring a connection).
@@ -98,6 +100,7 @@ Energy (Wh) and capacity (mAh) are integrated from samples, excluding pauses and
 - Open `Display` to toggle curves. Voltage, current, power, and temperature are enabled by default (enabling the temperature curve does not connect its source); D+/D− and CC1/CC2 default off.
 - `Curve shading` at the top defaults on and persists; disabling it preserves each main channel's fill opacity (0–100%, default 15%; `0` removes fill only) and restores them when re-enabled. Recording, pausing, and zooming never change shading automatically. The legend reflects currently visible channels.
 - Y axes start at zero (extending negative when needed) with quantized shared grid steps and aligned round ticks across all four axes. `Display` adjusts per-channel color, fill opacity, line width (auto/manual), and `Y offset` (`0` resets) as visual projections without modifying stored samples or integrals.
+- Click a swatch to choose from 24 colors or enter `#RRGGBB` directly. Use the arrow keys to move through the palette and `Enter` to select a color. With `Curve shading` enabled, the fill fades toward each channel’s zero line. Set opacity to 0% to hide the fill or 100% for a solid fill. Click `Apply` to save.
 - Hover the main plot for exact valid channel readings at that timestamp. Scroll over the main plot or timeline navigator to zoom horizontally (zooming a historical window stays in history; zooming while following live data preserves live follow), drag the main plot horizontally to pan when zoomed in, and drag the timeline handles to resize/pan the selected window. Vertical axes do not refit while scrolling/dragging; new peaks apply once the gesture ends.
 - `Selected range only` (off by default) restricts min/avg/max and energy/capacity statistics to the timeline window without removing data or limiting exports.
 
@@ -196,6 +199,8 @@ Live capture shows a memory warning at 500,000 messages and stops accepting new 
 | `Auto scroll` | Scroll to new messages automatically (on by default) |
 | Layout icon | Save a stacked or side-by-side layout. Side-by-side needs 1,400 logical pixels after OS and UI scaling. Drag the divider to resize the panes. |
 
+In narrow windows, open the `Display` menu to the right of the filter to change `Hide GoodCRC`, `Auto scroll`, and `Follow recording`.
+
 Columns show `#`, `Elapsed` (or `System time` when "Display system time" is enabled), `SOP`, `Msg`, `ID`, `Direction`, `Obj`, `Rev`, `V/I` (nearby meter sample), and `Summary`. Select any row to inspect raw bytes, header fields, and decoded PDO/RDO trees. To capture a new charger handshake, start recording before reconnecting the tested link.
 
 ## POWER-Z protocol control
@@ -258,6 +263,8 @@ Click the title-bar gear to open Settings. On macOS you can also press `⌘,` or
 | `UI scale` | 50–200%, default 100%. Use − / + for steps of five percentage points or click the value to enter and apply a percentage. |
 
 Open either font menu and type part of a localized name or font family to filter the list. Use the arrow keys to move through the results, `Enter` to select, or `Esc` to close.
+
+To adjust background opacity, blur, or UI scale, drag the slider, click the plus or minus button, or click the value to enter a number. Opacity previews while you drag. Blur and UI scale take effect when you release the slider.
 
 Language switches take effect immediately without losing recordings or connections; see [Language selection](DEVELOPMENT.md#language-selection) for locale rules and Linux launch examples.
 

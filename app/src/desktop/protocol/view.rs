@@ -60,7 +60,6 @@ impl Desktop {
         key: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let s = self.skin;
         let (items, index) = self.options_for(key);
         let unlocked = key.starts_with("triggerHistory") || self.protocol.running.is_none();
         let label = if key == "emulation" {
@@ -73,52 +72,61 @@ impl Desktop {
         } else {
             items[index].clone()
         };
-        s.button(key, "", label, enabled(unlocked, Kind::Plain))
-            .child(s.icon("chevron-down", 12.))
+        let filter = key.starts_with("triggerHistory");
+        self.select_button(key, label, unlocked)
+            .min_w(self.skin.p(match key {
+                "protocol" => 106.,
+                "pdType" => 94.,
+                "triggerHistoryCommandFilter" | "triggerHistoryStatusFilter" => 0.,
+                _ => 90.,
+            }))
+            .when(filter, |b| {
+                b.flex_1().gap(self.skin.p(4.)).px(self.skin.p(8.))
+            })
             .tooltip(shell::tip(if key == "emulation" {
                 items[index].clone()
             } else {
                 self.t(key)
             }))
             .when(unlocked, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.open(Panel::Choice(key), cx)))
+                b.on_popup(cx, move |this, anchor, cx| {
+                    let (items, selected) = this.options_for(key);
+                    let labels = items.clone();
+                    this.show_menu(
+                        key,
+                        anchor,
+                        items,
+                        Some(selected),
+                        cx,
+                        move |this, i, cx| {
+                            if i == selected {
+                                return;
+                            }
+                            match key {
+                                "protocol" => this.protocol.id_for(PROTOCOLS[i].0),
+                                "voltage" => this.protocol.fixed = i,
+                                "triggerHistoryStatusFilter" => this.protocol.status = i,
+                                "triggerHistoryCommandFilter" => {
+                                    this.protocol.command_filter = if i == 0 {
+                                        String::new()
+                                    } else {
+                                        labels[i].clone()
+                                    };
+                                }
+                                _ => {
+                                    let name = match key {
+                                        "pdType" => "pdType",
+                                        "emulation" => "em",
+                                        _ => "sink",
+                                    };
+                                    this.prefs.values["km003cPdm"][name] = i.into();
+                                    this.save(cx);
+                                }
+                            }
+                        },
+                    );
+                })
             })
-    }
-
-    pub(in crate::desktop) fn protocol_choices(
-        &self,
-        key: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let s = self.skin;
-        let (items, selected) = self.options_for(key);
-        col()
-            .gap(s.p(4.))
-            .children(items.into_iter().enumerate().map(|(i, label)| {
-                s.button(("choice", i), "", label.clone(), active(i == selected))
-                    .justify_start()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match key {
-                            "protocol" => this.protocol.id_for(PROTOCOLS[i].0),
-                            "voltage" => this.protocol.fixed = i,
-                            "triggerHistoryStatusFilter" => this.protocol.status = i,
-                            "triggerHistoryCommandFilter" => {
-                                this.protocol.command_filter =
-                                    if i == 0 { String::new() } else { label.clone() }
-                            }
-                            _ => {
-                                let name = match key {
-                                    "pdType" => "pdType",
-                                    "emulation" => "em",
-                                    _ => "sink",
-                                };
-                                this.prefs.values["km003cPdm"][name] = i.into();
-                                this.save(cx);
-                            }
-                        }
-                        this.dismiss(cx);
-                    }))
-            }))
     }
 
     fn command_button(
@@ -139,6 +147,9 @@ impl Desktop {
         };
         self.skin
             .button(key, "", self.t(label), enabled(ready, Kind::Plain))
+            .when(!ready, |b| {
+                b.bg(self.skin.panel).border_color(self.skin.grid)
+            })
             .tooltip(shell::tip(self.t(hint)))
             .when(ready, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| this.command(command.clone(), cx)))
@@ -150,24 +161,49 @@ impl Desktop {
         let config = self.config();
         let busy = self.protocol.running.is_some();
         let pdm = self.protocol.pdm;
+        let tiny = self.size.width < 650.;
+        let status = if pdm { s.good } else { s.muted };
         let mut bar = s
             .toolbar()
             .id("protocol-controls")
             .flex_wrap()
-            .child(s.dot(if pdm { s.good } else { s.muted }))
-            .child(div().whitespace_nowrap().child(self.t(if pdm {
-                "pdmOpen"
+            .when(tiny, |b| b.px(s.p(7.)).gap(s.p(4.)))
+            .child(
+                row()
+                    .flex_none()
+                    .gap(s.p(6.))
+                    .px(s.p(9.))
+                    .h(s.p(28.))
+                    .rounded(s.p(7.))
+                    .text_color(status)
+                    .bg(status.opacity(0.1))
+                    .child(s.dot(status))
+                    .child(self.t(if pdm { "pdmOpen" } else { "pdmClosed" })),
+            )
+            .when(!tiny, |b| b.child(s.rule()));
+        let labels = self.size.width
+            >= if self.prefs.locale == "en" {
+                1320.
             } else {
-                "pdmClosed"
-            })))
-            .child(s.rule());
+                1210.
+            };
         for key in ["pdType", "emulation", "sink"] {
-            if self.size.width >= 1220. && key != "pdType" {
-                bar = bar.child(s.label(self.t(key)).whitespace_nowrap());
+            let choice = self.select_protocol_option(key, cx);
+            if labels && key != "pdType" {
+                bar = bar.child(
+                    row()
+                        .gap(s.p(7.))
+                        .ml(s.p(4.))
+                        .flex_none()
+                        .child(s.label(self.t(key)))
+                        .child(choice),
+                );
+            } else {
+                bar = bar.child(choice);
             }
-            bar = bar.child(self.select_protocol_option(key, cx));
         }
         bar = bar
+            .when(!tiny, |b| b.child(s.rule()))
             .child(self.command_button(
                 "open",
                 Command::PdmOpen {
@@ -193,7 +229,8 @@ impl Desktop {
             );
         }
         let live = self.live.unwrap_or([f64::NAN; 8]);
-        let mut measurements = row().flex_none().gap(s.p(4.));
+        let mini = self.size.width < 970.;
+        let mut measurements = row().flex_none().gap(s.p(if mini { 3. } else { 6. }));
         for i in 0..3 {
             let text = if live[i].is_finite() {
                 format!("{:.3}", live[i])
@@ -202,11 +239,13 @@ impl Desktop {
             };
             measurements = measurements.child(
                 row()
-                    .gap(s.p(5.))
-                    .px(s.p(8.))
+                    .gap(s.p(if mini { 3. } else { 5. }))
+                    .px(s.p(if mini { 5. } else { 10. }))
                     .flex_none()
-                    .h(s.p(27.))
-                    .bg(s.bg)
+                    .h(s.p(29.))
+                    .text_size(s.p(if mini { 12. } else { 13. }))
+                    .rounded(s.p(7.))
+                    .bg(s.colors[i].opacity(0.09))
                     .child(
                         div()
                             .font_family(self.mono())
@@ -221,23 +260,22 @@ impl Desktop {
 
     fn protocol_tabs(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let mut tabs = row().gap(s.p(5.)).flex_none().flex_wrap();
+        let mut tabs = s
+            .segments()
+            .flex_none()
+            .reveal_on_tab(&self.protocol.controls_scroll);
         for (detection, key) in [
             (true, "triggerModeDetection"),
             (false, "triggerModeTrigger"),
         ] {
             tabs = tabs.child(
-                s.button(
-                    key,
-                    "",
-                    self.t(key),
-                    active(detection == self.protocol.detection),
-                )
-                .min_w(s.p(89.))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.protocol.detection = detection;
-                    cx.notify();
-                })),
+                s.segment(key, self.t(key), detection == self.protocol.detection)
+                    .min_w(s.p(89.))
+                    .h(s.p(29.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.protocol.detection = detection;
+                        cx.notify();
+                    })),
             );
         }
         let key = match &self.protocol.context.applied_pdm {
@@ -251,11 +289,29 @@ impl Desktop {
             .firmware_version
             .clone()
             .unwrap_or_else(|| self.t("unknown"));
-        tabs.child(spacer()).child(s.label(format!(
-            "{}    ·    {}  {firmware}",
-            self.t(key),
-            self.t("triggerFirmware")
-        )))
+        row()
+            .gap(s.p(9.))
+            .flex_wrap()
+            .flex_none()
+            .pb(s.p(14.))
+            .border_b_1()
+            .border_color(s.grid)
+            .child(tabs)
+            .child(spacer())
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(s.p(9.))
+                    .child(s.badge(
+                        self.t(key),
+                        match key {
+                            "triggerConfigApplied" => s.good,
+                            "triggerConfigPending" => s.hot,
+                            _ => s.muted,
+                        },
+                    ))
+                    .child(s.label(format!("{}  {firmware}", self.t("triggerFirmware")))),
+            )
     }
 
     fn value_box(
@@ -274,10 +330,10 @@ impl Desktop {
                     id,
                     initial.to_string(),
                     "",
-                    if self.size.width < 1100. { 81. } else { 116. },
+                    if self.size.width < 1100. { 78. } else { 110. },
                     cx,
                 ))
-                .child(s.label(unit)),
+                .when(!unit.is_empty(), |b| b.child(s.label(unit))),
         )
     }
 
@@ -285,12 +341,18 @@ impl Desktop {
         let s = self.skin;
         let mode = self.protocol.mode();
         let ready = self.control_ready(true);
-        let mut form = div().flex().items_end().gap(s.p(12.)).flex_wrap().child(
-            col()
-                .gap(s.p(6.))
-                .child(s.label(self.t("protocol")))
-                .child(self.select_protocol_option("protocol", cx)),
-        );
+        let mut form = div()
+            .flex()
+            .items_end()
+            .reveal_on_tab(&self.protocol.controls_scroll)
+            .gap(s.p(if self.size.width < 1100. { 8. } else { 15. }))
+            .flex_wrap()
+            .child(
+                col()
+                    .gap(s.p(6.))
+                    .child(s.label(self.t("protocol")))
+                    .child(self.select_protocol_option("protocol", cx)),
+            );
         if matches!(mode, "pd" | "ufcs") {
             let key = if mode == "pd" {
                 "pdoPosition"
@@ -326,6 +388,11 @@ impl Desktop {
                         format!("{} mV", pdo.volt_max_mv),
                         Kind::Disabled,
                     )
+                    .min_w(s.p(if self.size.width < 1100. { 91. } else { 125. }))
+                    .justify_start()
+                    .text_color(s.muted)
+                    .bg(s.panel)
+                    .border_color(s.grid)
                     .tooltip(shell::tip(self.t("triggerFixedVoltage"))),
                 ),
             );
@@ -346,9 +413,11 @@ impl Desktop {
                         if steps > 0 { "+200 mV" } else { "−200 mV" },
                         enabled(ready, Kind::Plain),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.command(Command::Qc3Adjust { steps }, cx)
-                    })),
+                    .when(ready, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.command(Command::Qc3Adjust { steps }, cx)
+                        }))
+                    }),
                 );
             }
         }
@@ -359,6 +428,8 @@ impl Desktop {
                 self.t("trigger"),
                 enabled(ready, Kind::Primary),
             )
+            .min_w(s.p(86.))
+            .when(!ready, |b| b.bg(s.hover))
             .when(ready, |b| {
                 b.on_click(
                     cx.listener(|this, _, _, cx| match this.request_command(cx) {
@@ -373,6 +444,7 @@ impl Desktop {
             .flex_none()
             .child(
                 row()
+                    .reveal_on_tab(&self.protocol.controls_scroll)
                     .gap(s.p(6.))
                     .child(s.heading(self.t("voltageTrigger")))
                     .child(spacer())
@@ -392,7 +464,9 @@ impl Desktop {
                     self.t("advanced"),
                     Kind::Flat,
                 )
+                .reveal_on_tab(&self.protocol.controls_scroll)
                 .justify_start()
+                .bg(s.panel)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.protocol.advanced = !this.protocol.advanced;
                     cx.notify();
@@ -405,61 +479,91 @@ impl Desktop {
 
     fn pdo_table(&self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
-        let mut table = col().gap(s.p(6.)).flex_none().child(
+        let available = self.protocol.running.is_none();
+        let empty = self.protocol.pdos.is_empty();
+        let position = self.value("position", cx).parse::<u8>().ok();
+        let mode = self.protocol.mode();
+        let table = col().gap(s.p(10.)).flex_none().mt(s.p(6.)).child(
             row()
-                .gap(s.p(13.))
+                .gap(s.p(12.))
                 .child(s.heading(self.t("pdoList")))
-                .child(s.label(self.t("pdoClick"))),
+                .when(!empty && available, |b| {
+                    b.child(s.label(self.t("pdoClick")))
+                }),
         );
-        if self.protocol.pdos.is_empty() {
+        if empty {
             return table.child(
-                row()
+                col()
                     .justify_center()
-                    .h(s.p(108.))
+                    .items_center()
+                    .gap(s.p(10.))
+                    .min_h(s.p(148.))
+                    .p(s.p(16.))
                     .border_1()
-                    .border_color(s.line)
+                    .rounded(s.p(9.))
+                    .border_color(s.grid)
                     .bg(s.panel)
-                    .child(s.label(self.t("triggerPdoEmpty"))),
+                    .child(s.icon("list", 27.).text_color(s.faint))
+                    .child(s.label(self.t("triggerPdoEmpty")).text_center()),
             );
         }
+        let mut rows = s.card().rounded(s.p(8.)).flex_none();
         for (index, pdo) in self.protocol.pdos.iter().enumerate() {
+            let selected = pdo.protocol == mode && position == Some(pdo.position);
             let voltage = detection::range(pdo.volt_min_mv, pdo.volt_max_mv);
             let current = pdo
                 .cur_ma
                 .map(|n| format!("{:.2} A", n as f64 / 1000.))
                 .unwrap_or_else(|| "—".into());
-            table = table.child(
+            let label = detection::pdo_kind(&pdo.kind)
+                .unwrap_or(&pdo.kind)
+                .to_owned();
+            rows = rows.child(
                 row()
                     .id(("pdo", index))
-                    .h(s.p(31.))
-                    .gap(s.p(12.))
+                    .h(s.p(if self.size.height < 720. { 34. } else { 39. }))
+                    .flex_none()
+                    .gap(s.p(10.))
                     .px(s.p(12.))
-                    .bg(s.panel)
-                    .font_family(self.mono())
-                    .hover(move |b| b.bg(s.hover))
-                    .cursor_pointer()
+                    .when(index > 0, |b| b.border_t_1().border_color(s.grid))
+                    .when(selected, |b| b.bg(s.tint).text_color(s.hot))
+                    .when(available, |b| {
+                        b.focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |b| b.bg(s.hover))
+                            .hover(move |b| b.bg(s.hover))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.fill_pdo(index, cx)))
+                    })
                     .child(
                         div()
-                            .w(s.p(40.))
-                            .text_color(s.hot)
+                            .w(s.p(35.))
+                            .font_family(self.mono())
+                            .text_color(if selected { s.hot } else { s.muted })
                             .child(format!("#{}", pdo.position)),
                     )
                     .child(
-                        div().w(s.p(115.)).child(
-                            detection::pdo_kind(&pdo.kind)
-                                .unwrap_or(&pdo.kind)
-                                .to_owned(),
-                        ),
+                        row()
+                            .w(s.p(90.))
+                            .child(s.badge(label, if pdo.programmable { s.hot } else { s.muted })),
                     )
-                    .child(voltage)
+                    .child(
+                        div()
+                            .font_family(self.mono())
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(voltage),
+                    )
                     .child(spacer())
-                    .child(current)
-                    .when(self.protocol.running.is_none(), |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| this.fill_pdo(index, cx)))
-                    }),
+                    .child(div().font_family(self.mono()).child(current))
+                    .child(
+                        div()
+                            .w(s.p(14.))
+                            .text_color(s.hot)
+                            .when(selected, |b| b.child("✓")),
+                    ),
             );
         }
-        table
+        table.child(rows)
     }
 
     fn advanced_commands(&mut self, cx: &mut Context<Self>) -> Div {
@@ -478,6 +582,7 @@ impl Desktop {
             };
             let ready = self.control_ready(id != "command");
             let mut line = row()
+                .reveal_on_tab(&self.protocol.controls_scroll)
                 .gap(s.p(7.))
                 .flex_wrap()
                 .child(self.field(
@@ -555,15 +660,20 @@ impl Desktop {
         } else {
             None
         };
-        let narrow = self.size.width < 735.;
-        let mut left = col()
+        let narrow = self.size.width < 800.;
+        let gutter = s.p(if self.size.height < 480. { 6. } else { 12. });
+        let mut left = s
+            .card()
             .id("control-panel")
             .min_w_0()
-            .when(!narrow, |b| b.flex_1().h_full().overflow_y_scroll())
-            .px(s.p(18.))
-            .py(s.p(14.))
+            .when(!narrow, |b| {
+                b.flex_1()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.protocol.controls_scroll)
+            })
+            .p(s.p(if self.size.width < 970. { 12. } else { 18. }))
             .gap(s.p(16.))
-            .bg(s.raised)
             .child(self.protocol_tabs(cx));
         if let Some(key) = banner {
             left = left.child(
@@ -572,9 +682,10 @@ impl Desktop {
                     .gap(s.p(8.))
                     .px(s.p(12.))
                     .py(s.p(10.))
-                    .bg(s.bg)
+                    .bg(s.tint)
+                    .rounded(s.p(8.))
                     .child(s.icon("info", 17.).text_color(s.hot))
-                    .child(s.label(self.t(key))),
+                    .child(s.label(self.t(key)).text_color(s.hot)),
             );
         }
         left = left.child(if self.protocol.detection {
@@ -593,7 +704,9 @@ impl Desktop {
                         .min_h_0()
                         .flex_1()
                         .overflow_y_scroll()
-                        .gap(s.p(5.))
+                        .track_scroll(&self.protocol.controls_scroll)
+                        .p(gutter)
+                        .gap(gutter)
                         .child(left.flex_none())
                         .child(
                             div()
@@ -602,7 +715,8 @@ impl Desktop {
                                 .h(s.p(390.))
                                 .child(self.history_view(cx)),
                         ),
-                );
+                )
+                .child(s.scrollbar(&self.protocol.controls_scroll, cx));
         }
         col()
             .flex_1()
@@ -613,14 +727,16 @@ impl Desktop {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .gap(s.p(5.))
+                    .p(gutter)
+                    .gap(gutter)
                     .child(left)
+                    .child(s.scrollbar(&self.protocol.controls_scroll, cx))
                     .child(
                         div()
                             .flex_none()
                             .h_full()
                             .w(relative(0.32))
-                            .min_w(s.p(256.))
+                            .min_w(s.p(278.))
                             .child(self.history_view(cx)),
                     ),
             )

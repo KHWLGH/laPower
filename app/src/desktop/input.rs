@@ -268,7 +268,7 @@ impl Render for Field {
         row()
             .id("edit")
             .w_full()
-            .h(s.p(30.))
+            .h(s.p(32.))
             .px(s.p(8.))
             .bg(s.raised)
             .overflow_hidden()
@@ -276,7 +276,7 @@ impl Render for Field {
             .cursor_text()
             .border_1()
             .border_color(if focused { s.hot } else { s.line })
-            .rounded(s.p(3.))
+            .rounded(s.p(7.))
             .on_key_down(cx.listener(Self::keyboard))
             .on_mouse_down(
                 MouseButton::Left,
@@ -381,6 +381,8 @@ impl Desktop {
                 cx.notify();
                 field.focus.clone()
             })
+        } else if self.panel.is_some() {
+            self.dialog_focus.clone()
         } else {
             self.focus.clone()
         };
@@ -420,7 +422,7 @@ impl Desktop {
                 anchor: caret,
                 caret,
                 composition: None,
-                focus: cx.focus_handle(),
+                focus: cx.focus_handle().tab_stop(true),
                 layout: None,
                 dragging: false,
                 skin: s,
@@ -431,6 +433,7 @@ impl Desktop {
                     "pdFilter" => this.filter_pd(text, cx),
                     "fontSearch" => this.filter_fonts(cx),
                     "historySearch" | "position" => cx.notify(),
+                    _ if dialog::COLOR.contains(&key) => cx.notify(),
                     _ => {}
                 }
             })

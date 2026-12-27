@@ -69,6 +69,7 @@ impl Desktop {
 
     fn fill_history(&mut self, cmd: Command, cx: &mut Context<Self>) {
         self.protocol.detection = false;
+        self.protocol.controls_scroll.set_offset(Point::default());
         match cmd {
             Command::PdReq {
                 position,
@@ -145,7 +146,7 @@ impl Desktop {
         let mut card = col()
             .flex_none()
             .gap(s.p(7.))
-            .py(s.p(13.))
+            .py(s.p(12.))
             .px(s.p(14.))
             .border_b_1()
             .border_color(s.line)
@@ -155,42 +156,14 @@ impl Desktop {
                     .child(s.label(entry.time.clone()).font_family(self.mono()))
                     .child(spacer())
                     .child(s.label(format!("{} ms", entry.elapsed)))
-                    .child(div().text_color(status).child(self.t(entry.status))),
+                    .child(s.badge(self.t(entry.status), status)),
             )
             .child(
                 div()
                     .font_family(self.mono())
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(s.p(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(text.clone()),
-            )
-            .child(
-                row()
-                    .gap(s.p(4.))
-                    .flex_wrap()
-                    .child(
-                        s.button(
-                            ("copy-cmd", index),
-                            "",
-                            self.t("triggerHistoryCopyCommand"),
-                            Kind::Flat,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                        })),
-                    )
-                    .child(
-                        s.button(
-                            ("fill-form", index),
-                            "",
-                            self.t("triggerHistoryFillForm"),
-                            enabled(fill, Kind::Flat),
-                        )
-                        .when(fill, |b| {
-                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                this.fill_history(command.clone(), cx)
-                            }))
-                        }),
-                    ),
             );
         if entry.truncated {
             card = card.child(s.label(self.t("triggerHistoryTruncated")));
@@ -200,35 +173,82 @@ impl Desktop {
             ("triggerHistoryReply", &entry.reply),
         ] {
             if !body.is_empty() {
-                card = card.child(s.label(self.t(label))).child(
-                    div()
-                        .font_family(self.mono())
-                        .child(body.trim_end().to_owned()),
+                card = card.child(
+                    col()
+                        .gap(s.p(3.))
+                        .px(s.p(10.))
+                        .py(s.p(7.))
+                        .rounded(s.p(7.))
+                        .bg(s.panel)
+                        .child(s.label(self.t(label)))
+                        .child(
+                            div()
+                                .font_family(self.mono())
+                                .text_size(s.p(12.))
+                                .child(body.trim_end().to_owned()),
+                        ),
                 );
             }
         }
-        card
+        card.child(
+            row()
+                .reveal_on_tab(&self.protocol.history_scroll)
+                .gap(s.p(4.))
+                .flex_wrap()
+                .child(
+                    s.button(
+                        ("copy-cmd", index),
+                        "square-multiple",
+                        self.t("triggerHistoryCopyCommand"),
+                        Kind::Flat,
+                    )
+                    .px(s.p(6.))
+                    .h(s.p(27.))
+                    .text_size(s.p(12.))
+                    .text_color(s.muted)
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_text(text.clone(), cx))),
+                )
+                .when(fill, |b| {
+                    b.child(
+                        s.button(
+                            ("fill-form", index),
+                            "arrow-left",
+                            self.t("triggerHistoryFillForm"),
+                            Kind::Flat,
+                        )
+                        .px(s.p(6.))
+                        .h(s.p(27.))
+                        .text_size(s.p(12.))
+                        .text_color(s.hot)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.fill_history(command.clone(), cx)
+                            }),
+                        ),
+                    )
+                }),
+        )
     }
 
     pub(super) fn history_view(&mut self, cx: &mut Context<Self>) -> Div {
         let s = self.skin;
         let count = self.protocol.history.len();
         let query = self.value("historySearch", cx).to_lowercase();
-        let panel = if self.size.width < 735. {
-            self.size.width
-        } else {
-            (self.size.width * 0.32).max(256.)
-        };
-        let filter = self.field(
-            "historySearch",
-            "",
-            self.t("triggerHistorySearch"),
-            panel - 30.,
-            cx,
-        );
+        let can_export = !self.files.busy && count > 0;
+        let can_clear = self.protocol.running.is_none() && count > 0;
+        let filter = self
+            .field(
+                "historySearch",
+                "",
+                self.t("triggerHistorySearch"),
+                200.,
+                cx,
+            )
+            .w_full();
         let mut list = col()
             .id("history-entries")
             .overflow_y_scroll()
+            .track_scroll(&self.protocol.history_scroll)
             .min_h_0()
             .flex_1();
         let mut any = false;
@@ -253,17 +273,85 @@ impl Desktop {
         }
         if !any {
             list = list.child(
-                s.label(self.t(if count == 0 {
-                    "triggerHistoryEmpty"
-                } else {
-                    "triggerHistoryNoMatch"
-                }))
-                .p(s.p(14.)),
+                col()
+                    .flex_1()
+                    .gap(s.p(12.))
+                    .items_center()
+                    .justify_center()
+                    .px(s.p(14.))
+                    .when(self.size.height > 480., |b| b.child(s.empty_icon("list")))
+                    .child(
+                        s.label(self.t(if count == 0 {
+                            "triggerHistoryEmpty"
+                        } else {
+                            "triggerHistoryNoMatch"
+                        }))
+                        .text_center(),
+                    ),
             );
         }
-        col()
+        let count_label = self
+            .t("triggerHistoryCount")
+            .replace("{count}", &count.to_string());
+        let header = row()
+            .gap(s.p(2.))
+            .child(
+                s.heading(self.t("triggerHistoryTitle"))
+                    .text_size(s.p(if self.size.width < 1050. { 13. } else { 15. }))
+                    .whitespace_nowrap(),
+            )
+            .child(
+                s.badge(count.to_string(), s.hot)
+                    .id("command-count")
+                    .ml(s.p(4.))
+                    .tooltip(shell::tip(count_label)),
+            )
+            .child(spacer())
+            .child(
+                s.button(
+                    "copy-log",
+                    "square-multiple",
+                    "",
+                    enabled(count > 0, Kind::Flat),
+                )
+                .px(s.p(5.))
+                .tooltip(shell::tip(self.t("triggerHistoryCopyAll")))
+                .when(count > 0, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(this.history_text()));
+                        this.notify_for(this.t("triggerCopied"), Duration::from_secs(2), cx);
+                    }))
+                }),
+            )
+            .child(
+                s.button(
+                    "export-log",
+                    "arrow-export",
+                    "",
+                    enabled(can_export, Kind::Flat),
+                )
+                .px(s.p(5.))
+                .tooltip(shell::tip(self.t("triggerHistoryExport")))
+                .when(can_export, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.export_history(cx)))
+                }),
+            )
+            .child(
+                s.button("clear-log", "delete", "", enabled(can_clear, Kind::Flat))
+                    .px(s.p(5.))
+                    .tooltip(shell::tip(self.t("clear")))
+                    .when(can_clear, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.protocol.history.clear();
+                            this.protocol.command_filter.clear();
+                            this.protocol.status = 0;
+                            this.fill_field("historySearch", String::new(), cx);
+                            cx.notify();
+                        }))
+                    }),
+            );
+        s.card()
             .size_full()
-            .bg(s.panel)
             .child(
                 col()
                     .flex_none()
@@ -271,74 +359,16 @@ impl Desktop {
                     .gap(s.p(9.))
                     .border_b_1()
                     .border_color(s.line)
+                    .child(header)
                     .child(
                         row()
-                            .justify_between()
-                            .child(s.heading(self.t("triggerHistoryTitle")))
-                            .child(
-                                s.label(
-                                    self.t("triggerHistoryCount")
-                                        .replace("{count}", &count.to_string()),
-                                ),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .gap(s.p(4.))
-                            .flex_wrap()
-                            .child(
-                                s.button(
-                                    "copy-log",
-                                    "",
-                                    self.t("triggerHistoryCopyAll"),
-                                    Kind::Flat,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            this.history_text(),
-                                        ));
-                                        this.alert(this.t("triggerCopied"), cx);
-                                    },
-                                )),
-                            )
-                            .child(
-                                s.button(
-                                    "export-log",
-                                    "",
-                                    self.t("triggerHistoryExport"),
-                                    Kind::Flat,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.export_history(cx))),
-                            )
-                            .child(
-                                s.button(
-                                    "clear-log",
-                                    "",
-                                    self.t("clear"),
-                                    enabled(self.protocol.running.is_none(), Kind::Flat),
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        if this.protocol.running.is_none() {
-                                            this.protocol.history.clear();
-                                            this.protocol.command_filter.clear();
-                                            this.protocol.status = 0;
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .gap(s.p(5.))
-                            .flex_wrap()
+                            .gap(s.p(7.))
                             .child(self.select_protocol_option("triggerHistoryCommandFilter", cx))
                             .child(self.select_protocol_option("triggerHistoryStatusFilter", cx)),
                     )
                     .child(filter),
             )
             .child(list)
+            .child(s.scrollbar(&self.protocol.history_scroll, cx))
     }
 }

@@ -68,6 +68,7 @@
   "connectDevice": "Connect device",
   "connected": "Connected",
   "continueRecording": "Continue recording",
+  "copied": "Copied",
   "copy": "Copy",
   "csvExported": "Exported successfully: {name}",
   "csvExporting": "Exporting {count} rows…",

@@ -78,6 +78,42 @@ In a separate `--append` pass, a worker sent 20 simulated samples every 20 ms to
 
 Changing how the report tests manage temporary files gave a source hash prefix of `ef89c7f9d3f2`. The two release executables differed only in the PE timestamp. Another `--compare` passed with one-million-point P50s of 9.0514, 1.2973, 1.6844, 4.6901 and 5.7553 ms in table order. Each of the eight append cases added 1,060 points. At 3.6M and 1.5×, P95s were 3.54 / 3.71 ms. A second batch of ten launches had a P50 of 193 ms after dropping the first launch.
 
+### Dropdown and gradient rendering measurements
+
+On December 27, 2026, the Windows host above ran on battery with the Balanced power plan. The GPUI source hash began with `86a29c0b8a5b`. The original `node bench/chart-zoom.mjs --rapid` ran in a separate checkout of `22dbc30` using headless Edge 159.0.4402.78. The native command was `cargo xtask window --rapid`. The order was GPUI, Edge, Edge, GPUI, GPUI, Edge. Each pair matched by point count, render scale, scenario and run index. Edge measured chart request through uPlot draw completion. GPUI measured event dispatch through completion of the window paint callback.
+
+Arrows show the median `inputP95` in ms over three passes from Edge to GPUI. GPUI was faster in all 84 individual pairs. The reductions across 28 groups ranged from 62.0% to 93.0%, with a median of 73.5%. Compared directly with the [earlier Edge measurements](#paired-window-and-startup-results), 17 of the 28 current GPUI medians were lower.
+
+| Samples and scale | Wheel zoom | Timeline drag | Recording wheel (fixed data) | Rapid wheel |
+| --- | ---: | ---: | ---: | ---: |
+| 200k, 1× | 16.70 / 16.30 → 5.14 / 4.76 | 27.10 / 31.40 → 5.69 / 5.96 | 14.70 / 14.90 → 5.43 / 4.97 | 18.00 → 5.04 |
+| 200k, 1.5× | 25.60 / 24.10 → 6.76 / 6.59 | 47.00 / 43.10 → 7.66 / 7.93 | 21.90 / 24.90 → 6.44 / 6.74 | 26.10 → 6.87 |
+| 3.6M, 1× | 16.30 / 14.70 → 5.90 / 5.56 | 67.80 / 72.60 → 8.68 / 9.48 | 15.80 / 15.80 → 5.58 / 6.00 | 17.30 → 5.05 |
+| 3.6M, 1.5× | 29.70 / 24.90 → 7.44 / 6.16 | 153.00 / 116.10 → 10.68 / 12.28 | 24.50 / 25.40 → 6.52 / 6.54 | 27.10 → 6.55 |
+
+GPUI recorded 1,344/1,344 view changes in each pass. Edge recorded 1,280, 1,257 and 1,211. Of 72 ordinary runs, draw gap P95 exceeded the 33 ms observation target in 27 GPUI runs and 67 Edge runs. GPUI rapid wheel draw gap P95 was 18.72–21.59 ms.
+
+Steep strokes now reuse a blend for adjacent pixels with the same underlying color. Against the earlier gradient implementation (`fb3a66a041e4`), all 28 median raster P95s fell, with a median reduction of 16.6%. Median window response P95 fell in 25 groups.
+
+The eight recording scenarios with `--append` added 8,500 points, seven runs of 1,060 and one of 1,080. All 425 batch ACKs, final point counts, zoom anchors and follow modes passed verification. At 3.6M points and 1.5×, response P95 was 7.15 / 6.75 ms. The first of ten isolated debug launches took 474 ms. The other nine had a P50 of 380 ms.
+
+Between two `cargo xtask bench` runs, we ran the original `bench/core.mjs` and used the JS functions in `bench/gpui.mjs` at `22dbc30` for range statistics and time projection. Sample hashes, recording segment hashes and per-channel vertex counts matched at all three sizes. Both native reports beat the new JS measurements on all 15 P50s and P95s. The native `--compare` check passed. At one million points, the first native run showed P50 speedups of 2.05–7.23×. Against the earlier JS data, 14 of 15 P50s were lower. One-million-point projection took 13.65 ms versus the earlier 10.62 ms.
+
+### Repeat on AC power
+
+The same build (`86a29c0b8a5b`), viewport settings and run order were used on AC power. Arrows show the three-pass median `inputP95` in ms for Edge and GPUI. All 28 medians fell, with a median reduction of 56.2%. All 28 were also below the [earlier Edge measurements](#paired-window-and-startup-results), with a median reduction of 45.6%.
+
+| Samples and scale | Wheel zoom | Timeline drag | Recording wheel (fixed data) | Rapid wheel |
+| --- | ---: | ---: | ---: | ---: |
+| 200k, 1× | 4.50 / 4.20 → 2.10 / 2.30 | 7.30 / 7.40 → 3.30 / 3.01 | 4.50 / 5.30 → 3.24 / 3.20 | 5.60 → 2.93 |
+| 200k, 1.5× | 8.00 / 7.00 → 3.56 / 3.56 | 11.80 / 12.40 → 4.47 / 4.40 | 9.80 / 8.80 → 3.72 / 3.51 | 10.00 → 3.86 |
+| 3.6M, 1× | 6.10 / 6.10 → 2.86 / 3.33 | 17.10 / 16.60 → 4.74 / 4.76 | 5.90 / 5.40 → 3.26 / 2.99 | 5.70 → 2.94 |
+| 3.6M, 1.5× | 9.30 / 9.00 → 4.21 / 3.55 | 24.80 / 23.10 → 5.92 / 5.43 | 8.80 / 9.10 → 3.79 / 3.65 | 9.60 → 4.12 |
+
+GPUI was faster in 83 of 84 individual pairs. The second timeline drag at 3.6M points and 1.5× in the first pass had a response P95 of 33.30 ms for GPUI and 24.60 ms for Edge. GPUI recorded 1,344 view changes in each pass. Edge recorded 1,296, 1,306 and 1,314. Among ordinary runs, 14/72 GPUI and 48/72 Edge draw gap P95s exceeded 33 ms.
+
+The eight recording scenarios added 1,060 points each, with all ACKs, final counts and zoom anchors verified. Response P95 at 3.6M points and 1.5× was 3.26 / 3.74 ms. The first debug launch took 252 ms and the next nine had a P50 of 192 ms. All 15 P50s and P95s in both native CPU reports were below the JS reference values measured between runs. The native `--compare` check passed. At one million points the first native run gave P50s of 8.86, 1.22, 1.56, 4.37 and 5.69 ms for append, the two integrations, range statistics and projection respectively. Speedups over JS ranged from 2.17× to 7.49×.
+
 ## Same-host GPUI comparison
 
 The paired measurements below were taken on December 26, 2026 on the same host before removal of the previous frontend. To rerun the original paired scripts, use the development and performance guides from a separate checkout of `22dbc30`. The previous frontend used Node 24.18.0 and headless Edge 159.0.4402.78.

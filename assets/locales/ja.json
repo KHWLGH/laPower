@@ -68,6 +68,7 @@
   "connectDevice": "デバイスに接続",
   "connected": "接続済み",
   "continueRecording": "記録を続行",
+  "copied": "コピーしました",
   "copy": "コピー",
   "csvExported": "エクスポートしました: {name}",
   "csvExporting": "{count} 行をエクスポート中…",

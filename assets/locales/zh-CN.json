@@ -68,6 +68,7 @@
   "connectDevice": "连接设备",
   "connected": "已连接",
   "continueRecording": "继续记录",
+  "copied": "已复制",
   "copy": "复制",
   "csvExported": "导出成功：{name}",
   "csvExporting": "正在导出 {count} 行…",

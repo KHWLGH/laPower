@@ -129,8 +129,17 @@ impl Layer<'_> {
                 row[x] = color;
             }
         } else {
+            // Adjacent pixels along a steep stroke often cover the same shade.
+            // Reuse the exact blend until the underlying BGRA value changes.
+            let alpha = opacity as u8;
+            let mut previous = [0; 4];
+            let mut blended = over(previous, color, alpha);
             for row in &mut output[1..last] {
-                row[x] = over(row[x], color, opacity as u8);
+                if row[x] != previous {
+                    previous = row[x];
+                    blended = over(previous, color, alpha);
+                }
+                row[x] = blended;
             }
         }
         let alpha = (opacity * (bottom - (end - 1) as f32)) as u8;
@@ -215,18 +224,16 @@ impl Layer<'_> {
         let height = self.plot.height;
         crossings.clear();
         crossings.resize(width * (height + 1), 0);
-        let mut palette = [[0; 4]; 16];
+        let mut baseline = [0; 4];
         let scale_x = self.plot.width as f64 / (self.plot.end - self.plot.start);
         for (i, trace) in self.plot.traces[..4].iter().enumerate() {
             let bit = 1 << i;
-            for mask in 0..bit {
-                palette[mask | bit] = over(palette[mask], trace.color, trace.fill);
-            }
             if trace.fill == 0 {
                 continue;
             }
             let scale_y = height as f64 / (trace.max - trace.min);
             let zero = ((trace.max * scale_y).round() as usize).min(height);
+            baseline[i] = zero;
             for pair in projection.lines[i].windows(2) {
                 let [a, b] = [pair[0], pair[1]];
                 if !b.connect {
@@ -254,7 +261,32 @@ impl Layer<'_> {
         // boundary is outside the canvas. Most runs share a single colour.
         let (rows, active) = crossings.split_at_mut(width * height);
         active.fill(0);
-        for (output, row) in self.rows.iter_mut().zip(rows.chunks_exact(width)) {
+        // Fade each fill towards its own zero line, including signed traces.
+        // Rebuild the 16 composite colours only when an 8-bit alpha changes.
+        // A fully opaque fill stays solid. Strokes are drawn after the shading.
+        let mut palette = [[0; 4]; 16];
+        let mut previous = [0; 4];
+        let fade_scale = 1.5 / height as f32;
+        for (y, (output, row)) in self
+            .rows
+            .iter_mut()
+            .zip(rows.chunks_exact(width))
+            .enumerate()
+        {
+            let opacity = std::array::from_fn(|i| {
+                let fill = f32::from(self.plot.traces[i].fill);
+                let fade = (baseline[i].abs_diff(y) as f32 * fade_scale).min(1.);
+                (fill * (fade + (1. - fade) * fill / 255.)).round() as u8
+            });
+            if opacity != previous {
+                for (i, alpha) in opacity.into_iter().enumerate() {
+                    let bit = 1 << i;
+                    for mask in 0..bit {
+                        palette[mask | bit] = over(palette[mask], self.plot.traces[i].color, alpha);
+                    }
+                }
+                previous = opacity;
+            }
             let groups = width / 8 * 8;
             let blocks = output
                 .as_chunks_mut::<8>()

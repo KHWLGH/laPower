@@ -93,7 +93,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn background(&self) -> Option<impl IntoElement> {
-        let opacity = self.prefs.number("backgroundOpacity").clamp(0., 100.) as f32 / 100.;
+        let opacity = self.slider_value("backgroundOpacity").clamp(0., 100.) as f32 / 100.;
         self.settings.background.as_ref().map(|image| {
             img(image.clone())
                 .absolute()

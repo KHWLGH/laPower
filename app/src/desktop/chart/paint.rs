@@ -134,15 +134,7 @@ struct Text {
 }
 
 impl Text {
-    fn draw(
-        &self,
-        value: impl Into<SharedString>,
-        anchor: Point<Pixels>,
-        align: f32,
-        color: Hsla,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn line(&self, value: impl Into<SharedString>, color: Hsla, window: &Window) -> ShapedLine {
         let value = value.into();
         let run = TextRun {
             font: self.font.clone(),
@@ -152,9 +144,21 @@ impl Text {
             strikethrough: None,
             background_color: None,
         };
-        let line = window
+        window
             .text_system()
-            .shape_line(value, self.size, &[run], None);
+            .shape_line(value, self.size, &[run], None)
+    }
+
+    fn draw(
+        &self,
+        value: impl Into<SharedString>,
+        anchor: Point<Pixels>,
+        align: f32,
+        color: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let line = self.line(value, color, window);
         let height = self.size * 1.4;
         let position = point(anchor.x - line.width * align, anchor.y - height * 0.5);
         let _ = line.paint(position, height, TextAlign::Left, None, window, cx);
@@ -344,14 +348,16 @@ impl Frame {
             return area;
         }
         if self.overview {
-            window.paint_quad(fill(area, s.bg));
+            window.paint_quad(fill(area, s.panel).corner_radii(s.p(6.)));
         } else {
             self.axes(area, data, window, cx);
         }
         let plot = self.spec(data, area, window.scale_factor());
         if self.overview {
             buffer.navigation.draw(plot, data, area, window, None);
-            self.handles(area, plot.start, plot.end, window);
+            if data.len() > 1 {
+                self.handles(area, plot.start, plot.end, window);
+            }
         } else {
             buffer
                 .main
@@ -380,10 +386,11 @@ impl Frame {
                 Bounds::new(point(x, area.top()), size(line, height)),
                 s.line,
             ));
+            if data.is_empty() {
+                continue;
+            }
             let value = left + (right - left) * i as f64 / cols as f64;
-            let label = if data.is_empty() {
-                "—".into()
-            } else if !self.wall && right - left < 2. {
+            let label = if !self.wall && right - left < 2. {
                 format!("{value:.3} s")
             } else {
                 shell::time_label(data, value, self.wall)
@@ -459,27 +466,34 @@ impl Frame {
             ),
             s.panel.opacity(0.74),
         ));
-        for y in [area.top(), area.bottom() - px(1.)] {
-            w.paint_quad(fill(
-                Bounds::new(point(a, y), size(b - a, px(1.))),
-                s.hot.opacity(0.78),
-            ));
-        }
+        let selected = Bounds::new(
+            point(a, area.top()),
+            size((b - a).max(px(1.)), area.size.height),
+        );
+        w.paint_quad(
+            fill(selected, s.hot.opacity(0.05))
+                .corner_radii(s.p(6.))
+                .border_widths(px(1.))
+                .border_color(s.hot.opacity(0.4)),
+        );
         for x in [a, b] {
-            let x = (x - s.p(4.))
-                .max(area.left())
-                .min((area.right() - s.p(8.)).max(area.left()));
-            w.paint_quad(fill(
-                Bounds::new(point(x, area.top()), size(s.p(8.), area.size.height)),
-                s.hot,
-            ));
-            w.paint_quad(fill(
-                Bounds::new(
-                    point(x + s.p(3.5), area.center().y - s.p(6.)),
-                    size(s.p(1.), s.p(12.)),
+            let handle = Bounds::new(
+                point(
+                    (x - s.p(5.)).max(area.left()).min(area.right() - s.p(10.)),
+                    area.top(),
                 ),
-                s.ink,
-            ));
+                size(s.p(10.), area.size.height),
+            );
+            w.paint_quad(fill(handle, s.hot).corner_radii(s.p(4.)));
+            for offset in [-1.5, 0.5] {
+                w.paint_quad(fill(
+                    Bounds::new(
+                        point(handle.center().x + s.p(offset), area.center().y - s.p(5.)),
+                        size(s.p(1.), s.p(10.)),
+                    ),
+                    s.ink,
+                ));
+            }
         }
     }
 
@@ -494,26 +508,40 @@ impl Frame {
             if x - last_line >= px(1.) {
                 w.paint_quad(fill(
                     Bounds::new(point(x, area.top()), size(px(1.), area.size.height)),
-                    s.hot.opacity(0.68),
+                    s.hot.opacity(0.45),
                 ));
                 last_line = x;
             }
-            let width = s.p(10. + label.chars().take(24).count() as f32 * 10.);
-            let left = x.min(area.right() - width).max(area.left());
-            if let Some(lane) = next.iter().position(|&start| left >= start) {
-                let mut short = label.chars().take(24).collect::<String>();
-                if short.len() < label.len() {
+            if next.iter().all(|start| x < *start) {
+                continue;
+            }
+            let mut short = label.chars().take(24).collect::<String>();
+            if short.len() < label.len() {
+                short.push('…');
+            }
+            let mut line = self.ui.line(short.clone(), s.hot, w);
+            if line.width + s.p(14.) > area.size.width {
+                if let Some(end) = line.index_for_x((area.size.width - s.p(28.)).max(px(0.))) {
+                    short.truncate(end);
                     short.push('…');
+                    line = self.ui.line(short, s.hot, w);
                 }
-                self.ui.draw(
-                    short,
-                    point(left + s.p(4.), area.top() + s.p(10. + lane as f32 * 16.)),
-                    0.,
-                    s.hot,
+            }
+            let width = line.width + s.p(14.);
+            let left = (x + s.p(1.)).min(area.right() - width).max(area.left());
+            if let Some(lane) = next.iter().position(|&start| left >= start) {
+                let top = area.top() + s.p(2. + lane as f32 * 22.);
+                let tag = Bounds::new(point(left, top), size(width, s.p(19.)));
+                w.paint_quad(fill(tag, s.tint).corner_radii(s.p(4.)));
+                let _ = line.paint(
+                    point(left + s.p(7.), top),
+                    s.p(19.),
+                    TextAlign::Left,
+                    None,
                     w,
                     cx,
                 );
-                next[lane] = left + width;
+                next[lane] = left + width + s.p(3.);
             }
         }
     }
@@ -546,17 +574,23 @@ impl Frame {
             let t = &self.traces[i];
             let y =
                 area.bottom() - area.size.height * ((p.values[i] - t.min) / (t.max - t.min)) as f32;
-            w.paint_quad(fill(
-                Bounds::new(point(x - s.p(3.), y - s.p(3.)), size(s.p(6.), s.p(6.))),
-                s.colors[i],
-            ));
+            w.paint_quad(
+                fill(
+                    Bounds::new(point(x - s.p(4.), y - s.p(4.)), size(s.p(8.), s.p(8.))),
+                    s.colors[i],
+                )
+                .corner_radii(s.p(4.))
+                .border_widths(s.p(1.5))
+                .border_color(s.surface),
+            );
         }
         let box_rect = Bounds::new(point(left, top), size(width, height));
-        w.paint_quad(fill(box_rect, s.raised.opacity(0.97)));
-        w.paint_quad(fill(
-            Bounds::new(box_rect.origin, size(width, s.p(2.))),
-            s.hot,
-        ));
+        w.paint_quad(
+            fill(box_rect, s.surface.opacity(0.98))
+                .border_widths(px(1.))
+                .border_color(s.line)
+                .corner_radii(s.p(8.)),
+        );
         self.text.draw(
             shell::time_label(data, p.x, self.wall),
             point(left + s.p(12.), top + s.p(if compact { 12. } else { 18. })),
