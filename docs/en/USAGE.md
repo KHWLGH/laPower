@@ -1,4 +1,4 @@
-**English** | [简体中文](../USAGE.md) | [繁體中文](../zh-TW/USAGE.md) | [日本語](../ja/USAGE.md)
+**English** | [简体中文](../USAGE.md)
 
 ← Back to [README](../../README.md)
 

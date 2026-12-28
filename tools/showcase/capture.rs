@@ -14,6 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 const LANGUAGES: &[&str] = &["zh-CN", "zh-TW", "en", "ja"];
+const DEFAULT_LANGUAGES: &[&str] = &["zh-CN", "en"];
 const THEMES: &[&str] = &["light", "dark"];
 const PAGES: &[&str] = &[
     "record",
@@ -57,7 +58,7 @@ impl Options {
     fn parse() -> gpui::Result<Self> {
         let mut options = Self {
             output: "output/showcase".into(),
-            languages: LANGUAGES.to_vec(),
+            languages: DEFAULT_LANGUAGES.to_vec(),
             themes: THEMES.to_vec(),
             pages: PAGES.to_vec(),
         };

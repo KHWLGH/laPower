@@ -1,4 +1,4 @@
-[English](en/DEVELOPMENT.md) | **简体中文** | [繁體中文](zh-TW/DEVELOPMENT.md) | [日本語](ja/DEVELOPMENT.md)
+[English](en/DEVELOPMENT.md) | **简体中文**
 
 ← 返回 [README](../README.zh-CN.md)
 
@@ -93,11 +93,11 @@ cargo xtask showcase --output docs/screenshots
 
 ### 发布前更新文档截图
 
-发布前先归档并同步版本，再执行上方截图命令。完整集合共 72 张，包含四语 × 浅深主题 × 监控、PD 分析、协议控制和设置的 32 张必检截图，另有 8 张协议检测和 32 张报告示例。逐张检查语言、主题、标题栏、裁切、图表和版本，同步四语 README，运行 `cargo xtask check` 后再提交发布改动。
+发布前先归档并同步版本，再执行上方截图命令。完整集合共 36 张，包含中英双语 × 浅深主题 × 监控、PD 分析、协议控制和设置的 16 张必检截图，另有 4 张协议检测和 16 张报告示例。逐张检查语言、主题、标题栏、裁切、图表和版本，同步中英双语 README，运行 `cargo xtask check` 后再提交发布改动。
 
 ### 文档维护范围
 
-README、使用指南和本开发指南维护中（简/繁）、英、日四语；技术架构、性能说明、协议库 README 和更新日志维护中英双语（0.2.2 及以前仅保留简中，不补英文占位页）。主要文档优先链接同语言版本，繁体页面对次要文档优先链接简中，日文页面优先链接英文并注明语言。不增加翻译哈希或文档专用 CI。
+README、使用指南、本开发指南、技术架构、性能说明、协议库 README 和更新日志均维护中英双语（0.2.2 及以前仅保留简中，不补英文占位页）。应用内界面继续维护中（简/繁）、英、日四语。文档优先链接同语言版本，不增加翻译哈希或文档专用 CI。
 
 ### 更新日志链接
 
@@ -174,15 +174,16 @@ env -u LC_ALL LC_MESSAGES=zh_TW.UTF-8 LANG=en_US.UTF-8 ./laPower.AppImage
 
 ## 开发展示工具
 
-`tools/showcase/` 使用隔离的临时配置、120 秒模拟测量、原始 PD 帧和协议检测夹具。`cargo xtask showcase` 仅在示例程序启用 `showcase` 特性，默认输出到 `output/showcase/<language>/`。Windows 从隐藏窗口读回 D3D11 图像，其他平台用 GPUI 离屏渲染。逻辑视口为 1280 × 800，PNG 物理尺寸取决于缩放。报告复用应用绘制器。
+`tools/showcase/` 使用隔离的临时配置、120 秒模拟测量、原始 PD 帧和协议检测夹具。`cargo xtask showcase` 仅在示例程序启用 `showcase` 特性，默认生成 `zh-CN` 与 `en` 截图并输出到 `output/showcase/<language>/`（`--language` 仍可按需指定全部四语界面）。Windows 从隐藏窗口读回 D3D11 图像，其他平台用 GPUI 离屏渲染。逻辑视口为 1280 × 800，PNG 物理尺寸取决于缩放。报告复用应用绘制器。
 
 ```bash
 cargo xtask showcase
-cargo xtask showcase --language zh-CN,zh-TW,en,ja --theme light,dark --page record,pd,trigger,detection,settings
+cargo xtask showcase --language zh-CN,en --theme light,dark --page record,pd,trigger,detection,settings
+cargo xtask showcase --language zh-TW,ja --theme light,dark --page record,pd,trigger,detection,settings
 cargo xtask showcase --page report-image,report-long,report-video,protocol-report --output output/reports
 ```
 
-逗号分隔的筛选条件可以组合。检查浅深主题、四语、900 × 600 紧凑布局、缩放、PD 选中报文与协议状态。原生对话框、输入法、系统语言检测和设备连接另在目标平台验证。
+逗号分隔的筛选条件可以组合。默认生成中英双语文档截图，按需通过 `--language zh-TW,ja` 核对全部四语界面；检查浅深主题、900 × 600 紧凑布局、缩放、PD 选中报文与协议状态。原生对话框、输入法、系统语言检测和设备连接另在目标平台验证。
 
 ## 性能测量
 

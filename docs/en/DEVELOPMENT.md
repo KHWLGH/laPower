@@ -1,4 +1,4 @@
-**English** | [简体中文](../DEVELOPMENT.md) | [繁體中文](../zh-TW/DEVELOPMENT.md) | [日本語](../ja/DEVELOPMENT.md)
+**English** | [简体中文](../DEVELOPMENT.md)
 
 ← Back to [README](../../README.md)
 
@@ -93,11 +93,11 @@ Replace the placeholders with the release version and date and review the previe
 
 ### Refresh documentation screenshots before release
 
-Archive the release notes and synchronize the version before running the screenshot command above. Review 72 images, including all 32 combinations of four languages, two themes and Monitor, PD Analysis, Protocol Control and Settings. The other 40 cover detection and report styles. Check text, themes, title bars, cropping, charts and version. Update all four READMEs and run `cargo xtask check` before committing the release changes.
+Archive the release notes and synchronize the version before running the screenshot command above. Review 36 images, including all 16 combinations of two languages (English and Simplified Chinese), two themes and Monitor, PD Analysis, Protocol Control and Settings. The other 20 cover detection (4) and report styles (16). Check text, themes, title bars, cropping, charts and version. Update both READMEs and run `cargo xtask check` before committing the release changes.
 
 ### Documentation maintenance
 
-README, User guide, and Development and build are maintained in English, Simplified Chinese, Traditional Chinese, and Japanese. Architecture, Performance, protocol-crate READMEs, and changelogs are bilingual English/Simplified Chinese (v0.2.2 and earlier keep Simplified Chinese only). Main docs link to their own language where available; Traditional Chinese links secondary docs to Simplified Chinese, and Japanese links them to English with a language note. Do not add translation hashes or doc-only CI jobs.
+README, User guide, Development and build, Architecture, Performance, protocol-crate READMEs, and changelogs are all maintained bilingually in English and Simplified Chinese (v0.2.2 and earlier keep Simplified Chinese only). The desktop UI continues to maintain all four languages (English, Simplified Chinese, Traditional Chinese, and Japanese). Documents link to their own language where available. Do not add translation hashes or doc-only CI jobs.
 
 ### Changelog links
 
@@ -174,15 +174,16 @@ Keep semantic keys and placeholders aligned in `assets/locales/{en,zh-CN,zh-TW,j
 
 ## Development showcase
 
-`tools/showcase/` uses an isolated temporary profile, 120 seconds of synthetic data, raw PD frames and a protocol detection fixture. `cargo xtask showcase` enables the `showcase` feature for the example and writes to `output/showcase/<language>/` by default. Windows reads back a hidden Direct3D 11 window. Linux and macOS render offscreen with GPUI. The logical viewport is 1280 × 800 and the PNG dimensions reflect the scale factor. Reports use the application's renderers.
+`tools/showcase/` uses an isolated temporary profile, 120 seconds of synthetic data, raw PD frames and a protocol detection fixture. `cargo xtask showcase` enables the `showcase` feature for the example, defaults to `zh-CN` and `en`, and writes to `output/showcase/<language>/` (`--language` still accepts all four UI languages on demand). Windows reads back a hidden Direct3D 11 window. Linux and macOS render offscreen with GPUI. The logical viewport is 1280 × 800 and the PNG dimensions reflect the scale factor. Reports use the application's renderers.
 
 ```bash
 cargo xtask showcase
-cargo xtask showcase --language zh-CN,zh-TW,en,ja --theme light,dark --page record,pd,trigger,detection,settings
+cargo xtask showcase --language zh-CN,en --theme light,dark --page record,pd,trigger,detection,settings
+cargo xtask showcase --language zh-TW,ja --theme light,dark --page record,pd,trigger,detection,settings
 cargo xtask showcase --page report-image,report-long,report-video,protocol-report --output output/reports
 ```
 
-Combine comma-separated filters as needed. Check both themes, four languages, compact 900 × 600 layout, scaling, selected PD messages and protocol state. Verify native dialogs, IME, locale detection and device access on each target platform.
+Combine comma-separated filters as needed. The default run generates Simplified Chinese and English documentation screenshots; pass `--language zh-TW,ja` when verifying all four UI languages. Check both themes, compact 900 × 600 layout, scaling, selected PD messages and protocol state. Verify native dialogs, IME, locale detection and device access on each target platform.
 
 ## Performance measurements
 

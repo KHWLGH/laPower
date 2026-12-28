@@ -87,7 +87,7 @@ cargo xtask check
 - 用户可见文案使用 `Preferences::t` 或 `Desktop::t`。`assets/locales/` 下的 `en.json`、`zh-CN.json`、`zh-TW.json`、`ja.json` 分别维护英文、简中、繁中和日文，英文为缺词回退。使用语义键名并保持各语言插值参数一致。
 - 语言切换不能重新连接设备、清空记录或重建会话数据。
 - 后端错误沿用 `{code, params, detail?}`，由前端翻译并保留原始诊断。PD 标准名称、原始报文、单位和文件字段保持兼容。
-- 用户文档以简中为内容基准。README、使用指南和开发指南维护四语；架构、性能、协议库 README 与更新日志维护中英双语。相关行为变动时同步对应内容，优先使用同语言链接。
+- 用户文档以简中为内容基准。README、使用指南、开发指南、架构、性能、协议库 README 与更新日志均维护中英双语（0.2.2 及以前更新日志仅保留简中）。相关行为变动时同步对应内容，优先使用同语言链接。
 - 不增加翻译哈希、逐条同步检查或文档专用 CI；翻译内容人工校对，不使用翻译 API 生成发布日志。
 
 ## 依赖、版本与发布
@@ -95,7 +95,7 @@ cargo xtask check
 - 修改 Cargo 运行依赖、内置组件或许可输入后，运行 `cargo xtask components` 更新并提交 `assets/third-party-components.json` 与 `assets/legal-notices.json`，再运行 `cargo xtask components --check`。缺少依赖源码时先运行 `cargo fetch --locked`。不要手改生成清单。
 - 版本统一使用 `cargo xtask version X.Y.Z`，不逐个手改清单或锁文件。发布准备使用 `cargo xtask release prepare X.Y.Z --date YYYY-MM-DD --dry-run` 预览，确认版本和日期后再执行去掉 `--dry-run` 的命令。
 - 日常更新日志维护 `changelog/unreleased/zh-CN.md`；发布前整理中文并生成、校对英文。历史正文保存在 `changelog/<version>/`，根目录 `CHANGELOG.md` 只维护索引。
-- 每次发布准备必须用 `cargo xtask showcase --output docs/screenshots` 重新生成全套文档截图（共 72 张，含协议检测与报告示例）并逐张检查四语 × 浅深主题 × 四页面的 32 张必检截图，同步四语 README 的截图说明。详细顺序见开发文档的发布流程。
+- 每次发布准备必须用 `cargo xtask showcase --output docs/screenshots` 重新生成全套文档截图（共 36 张，含协议检测与报告示例）并逐张检查中英双语 × 浅深主题 × 四页面的 16 张必检截图，同步中英双语 README 的截图说明。详细顺序见开发文档的发布流程。
 - 正式发布的安装包统一由 GitHub Actions 构建、校验并上传。本地完成发布文案、截图和必要质量检查后推送版本 Tag，无需本地预构建安装包。
 - 推送 `vX.Y.Z` Tag 会触发 CI 打包并自动公开 Release；只在用户明确要求发布时执行。编写文档或普通功能修改不自动升版、归档日志或发布。
 
