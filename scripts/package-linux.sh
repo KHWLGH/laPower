@@ -7,12 +7,12 @@ resolve_path() {
     local dir base
     dir=$(dirname -- "$1")
     base=$(basename -- "$1")
-    printf '%s/%s\n' "$(cd -- "$dir" && pwd -P)" "$base"
+    printf '%s/%s\n' "$(CDPATH= cd -- "$dir" >/dev/null && pwd -P)" "$base"
 }
 
 binary=$(resolve_path "$1")
 mkdir -p -- "$2"
-stage=$(cd -- "$2" && pwd -P)
+stage=$(CDPATH= cd -- "$2" >/dev/null && pwd -P)
 version=$3
 base="$stage/laPower_${version}_$4"
 root="$stage/AppDir"
