@@ -308,7 +308,7 @@ SUM,1
 TotalTime,00:00:00.250
 SampTime(ms),250
 DateTime,2026-10-17 12:00:00
-Software,laPower 0.4.0
+Software,laPower 0.4.1
 Device,WITRN K2 (0716:5060)
 Points,mean
 

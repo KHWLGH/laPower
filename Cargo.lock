@@ -3370,7 +3370,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "km003c"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -3397,7 +3397,7 @@ dependencies = [
 
 [[package]]
 name = "lapower"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ab_glyph",
  "async-channel",
@@ -3432,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "lapower-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "rayon",
@@ -6650,7 +6650,7 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usbpd-parser"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -7741,7 +7741,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "witrn-hid"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "hidapi",
@@ -7835,7 +7835,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "chrono",
