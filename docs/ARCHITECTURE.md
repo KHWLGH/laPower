@@ -37,7 +37,7 @@
 
 `desktop/mod.rs` 创建 1280 × 800 的主窗口，最小尺寸为 900 × 600。`shell.rs` 和 `theme.rs` 负责标题栏、命令栏、工作区入口、底栏与主题，`menu.rs` 与 `dialog.rs` 分别承载锚定下拉浮层（`popover_frame`）和居中模态框，`scroll.rs` 提供纵向、可变行高列表与横向覆盖滚动条（`scrollbar` / `list_scrollbar` / `h_scrollbar`）。监控保留左侧读数、右侧主图和底部时间线，PD 支持上下或左右分栏，协议控制保留右侧命令历史，设置使用分区目录。`input.rs` 在 UTF-8 字符边界与平台 UTF-16 选区之间转换，处理输入法和剪贴板。
 
-`Desktop` 管理界面状态，用 `Arc<AppState>` 访问设备与任务。设备操作、文件处理和耗时计算交给后台，完成后通过 GPUI 上下文更新实体。`SkinKey` 缓存主题与缩放计算结果，监控侧栏拆分为 `monitor::SidebarView` 并在读数与布局未变化时通过 `AnyView::cached` 复用 prepaint/paint，避免图表拖动、缩放或悬停时重建读数卡与微波形。`Preferences` 从 `settings.json` 的 `appSettings` 合并默认值，保留未知字段，兼容旧曲线偏移、背景透明度和临时恢复开关。语言变化只更新词典、菜单与显示。设置按修订号写入，经 `BufWriter` 缓冲写入同目录临时文件，刷新并同步后替换目标。
+`Desktop` 管理界面状态，用 `Arc<AppState>` 访问设备与任务。设备操作、文件处理和耗时计算交给后台，完成后通过 GPUI 上下文更新实体。`SkinKey` 缓存主题与缩放计算结果，监控侧栏拆分为 `monitor::SidebarView` 并在读数与布局未变化时通过 `AnyView::cached` 复用 prepaint/paint，避免图表拖动、缩放或悬停时重建读数卡与微波形。`Preferences` 从 `settings.json` 的 `appSettings` 合并默认值，保留未知字段，兼容旧曲线偏移和临时恢复开关。语言变化只更新词典、菜单与显示。设置按修订号写入，经 `BufWriter` 缓冲写入同目录临时文件，刷新并同步后替换目标。
 
 ## 采集与消费
 
@@ -129,7 +129,7 @@ WITRN 报告固定 **64 字节**（小端编码），第 0 字节为报告类型
 
 ## 安全边界
 
-文件入口为原生选择器、启动时的首个 CSV/JSON 文档参数和应用目录。背景图限本地 PNG、JPEG、WebP，最多 25 MiB，解码时限制尺寸和内存。`LAPOWER_PROFILE_DIR` 可为测试隔离设置、背景及恢复目录。词典、图标和许可文本随程序内置。更新检查由用户手动触发，`updates.rs` 限定仓库、版本标签和响应大小。外部温度服务由用户主动连接。
+文件入口为原生选择器、启动时的首个 CSV/JSON 文档参数和应用目录。`LAPOWER_PROFILE_DIR` 可为测试隔离设置及恢复目录。词典、图标和许可文本随程序内置。更新检查由用户手动触发，`updates.rs` 限定仓库、版本标签和响应大小。外部温度服务由用户主动连接。
 
 ## 测试
 

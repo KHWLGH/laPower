@@ -12,7 +12,6 @@ struct SidebarKey {
     locale: &'static str,
     dark: bool,
     scale_bits: u32,
-    wallpaper: bool,
     colors: [[u32; 4]; 8],
     width_bits: u32,
     height_bits: u32,
@@ -39,7 +38,6 @@ impl SidebarKey {
             locale: view.prefs.locale,
             dark: s.dark,
             scale_bits: s.scale.to_bits(),
-            wallpaper: view.settings.background.is_some(),
             colors: s
                 .colors
                 .map(|c| [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]),

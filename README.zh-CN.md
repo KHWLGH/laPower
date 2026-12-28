@@ -42,7 +42,7 @@ laPower 是一款面向维简 (WITRN) USB 电压电流表与 POWER-Z KM003C/KM00
 | <img src="docs/screenshots/zh-CN/light-record.png" alt="监控工作区（浅色）：实时读数卡片、8 通道图表、时间线导航器" /><br><sub>**监控** · 实时读数卡 / 8 通道 4 轴图表 / 时间线导航器</sub> | <img src="docs/screenshots/zh-CN/dark-record.png" alt="监控工作区（深色）" /><br><sub>**监控** · 深色主题</sub> |
 | <img src="docs/screenshots/zh-CN/light-pd.png" alt="PD 分析工作区（浅色）：报文列表与三层横向表" /><br><sub>**PD 分析** · 报文列表 / PDO 速览 / 逐字段解码</sub> | <img src="docs/screenshots/zh-CN/dark-pd.png" alt="PD 分析工作区（深色）" /><br><sub>**PD 分析** · 深色主题</sub> |
 | <img src="docs/screenshots/zh-CN/light-trigger.png" alt="协议控制工作区（浅色）：PDM、PDO 列表与检测日志" /><br><sub>**协议控制** · PDM / PDO / 协议检测与电压触发</sub> | <img src="docs/screenshots/zh-CN/dark-trigger.png" alt="协议控制工作区（深色）" /><br><sub>**协议控制** · 深色主题</sub> |
-| <img src="docs/screenshots/zh-CN/light-settings.png" alt="浅色设置页，包含固定目录、外观选项和字体实时预览" /><br><sub>**设置** · 主题 / 自定义背景 / 语言 / 字体预览</sub> | <img src="docs/screenshots/zh-CN/dark-settings.png" alt="设置页（深色）" /><br><sub>**设置** · 深色主题</sub> |
+| <img src="docs/screenshots/zh-CN/light-settings.png" alt="浅色设置页，包含固定目录、外观选项和字体实时预览" /><br><sub>**设置** · 主题 / 语言 / 字体预览 / 界面缩放</sub> | <img src="docs/screenshots/zh-CN/dark-settings.png" alt="设置页（深色）" /><br><sub>**设置** · 深色主题</sub> |
 | <img src="docs/screenshots/zh-CN/light-detection.png" alt="协议检测（浅色主题）" /><br><sub>**协议检测** · 逐协议状态 / 电压档位 / 独立依据</sub> | <img src="docs/screenshots/zh-CN/dark-detection.png" alt="协议检测（深色主题）" /><br><sub>**协议检测** · 深色主题</sub> |
 
 ### 报告样式
@@ -93,7 +93,7 @@ laPower 是一款面向维简 (WITRN) USB 电压电流表与 POWER-Z KM003C/KM00
 ### 界面
 
 - 多 Tab 工作区（监控 / PD 分析 / 协议控制 / 设置），设备连接栏常驻标题栏便于随时连断；协议控制入口常驻，连接支持的 POWER-Z 后启用操作。
-- **系统 / 浅色 / 深色**主题采用中性浅色与石墨灰表面、克制工程蓝强调色、等宽数字读数、实时迷你波形与校准电平条；工具选项以无标题栏锚定下拉浮层即时生效。支持持久化本地 PNG、JPEG、WebP 背景及其透明度和模糊程度。
+- **系统 / 浅色 / 深色**主题采用中性浅色与石墨灰表面、克制工程蓝强调色、等宽数字读数、实时迷你波形与校准电平条；工具选项以无标题栏锚定下拉浮层即时生效。
 - 支持**简体中文、繁體中文、English、日本語**四语实时切换（不中断连接、记录与图表状态），默认自动检测系统语言（规则见 [语言选择](docs/DEVELOPMENT.md#语言选择)）。
 - 支持 **50–200% 界面缩放**；macOS 采用原生窗口按钮，Windows 保留 Win11 贴靠布局支持，Windows / Linux 使用右侧窗口控制按钮。
 

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 KHWLGH
 // SPDX-License-Identifier: GPL-3.0-only
 // For original project contributions; see COPYRIGHT.
-mod background;
 mod slider;
 
 use super::*;
@@ -35,9 +34,6 @@ pub(super) struct Settings {
     loading_fonts: bool,
     checking: bool,
     update: Option<updates::UpdateCheck>,
-    pub background: Option<Arc<RenderImage>>,
-    background_busy: bool,
-    image_id: u64,
 }
 
 static LEGAL: LazyLock<Value> = LazyLock::new(|| {
@@ -181,10 +177,7 @@ impl Desktop {
                 }))
             })
         };
-        let show_slider = matches!(
-            key,
-            "backgroundOpacity" | "backgroundBlur" | "uiScalePercent"
-        );
+        let show_slider = key == "uiScalePercent";
         let number = s
             .button(key, "", "", Kind::Plain)
             .h(s.p(26.))
@@ -217,9 +210,6 @@ impl Desktop {
 
     pub(super) fn apply_number(&mut self, key: &str, n: f64, cx: &mut Context<Self>) {
         self.set(key, n.round() as u64, cx);
-        if key == "backgroundBlur" {
-            self.load_background(cx);
-        }
         if key == "recordLimitMb" && self.recording && self.feed.capture.lock().unwrap().full() {
             self.connection.pause_requested = true;
             self.run_pending(cx);
@@ -445,56 +435,6 @@ impl Desktop {
         }
         items.extend([
             self.font_preview().into_any_element(),
-            self.setting(
-                "customBackground",
-                "customBackgroundHint",
-                row()
-                    .gap(s.p(6.))
-                    .flex_wrap()
-                    .when_some(self.settings.background.clone(), |row, image| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .w(s.p(50.))
-                                .h(s.p(28.))
-                                .rounded(s.p(5.))
-                                .overflow_hidden()
-                                .border_1()
-                                .border_color(s.line_strong)
-                                .child(img(image).size_full().object_fit(ObjectFit::Cover)),
-                        )
-                    })
-                    .child(
-                        s.button(
-                            "choose-bg",
-                            "",
-                            self.t("chooseBackground"),
-                            enabled(!self.settings.background_busy, Kind::Plain),
-                        )
-                        .when(!self.settings.background_busy, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.choose_background(cx)))
-                        }),
-                    )
-                    .when(self.settings.background.is_some(), |row| {
-                        row.child(
-                            s.button("clear-bg", "", self.t("restoreBackground"), Kind::Flat)
-                                .on_click(cx.listener(|this, _, _, cx| this.clear_background(cx))),
-                        )
-                    }),
-            )
-            .into_any_element(),
-            self.setting(
-                "backgroundOpacity",
-                "backgroundOpacityHint",
-                self.stepper("backgroundOpacity", "%", cx),
-            )
-            .into_any_element(),
-            self.setting(
-                "backgroundBlur",
-                "backgroundBlurHint",
-                self.stepper("backgroundBlur", "px", cx),
-            )
-            .into_any_element(),
             self.setting(
                 "uiScale",
                 "uiScaleHint",
@@ -748,7 +688,6 @@ impl Desktop {
         self.sync_pd_capture();
         self.chart.reset_view();
         self.change_rate(self.prefs.rate(), cx);
-        self.clear_background(cx);
         self.save(cx);
     }
 
@@ -1340,8 +1279,6 @@ pub(super) fn numeric_bounds(key: &str) -> (f64, f64, f64) {
     match key {
         "recordLimitMb" => (64., 8192., 64.),
         "uiScalePercent" => (50., 200., 5.),
-        "backgroundBlur" => (0., 40., 1.),
-        "backgroundOpacity" => (0., 100., 1.),
         _ => (0., 100., 5.),
     }
 }

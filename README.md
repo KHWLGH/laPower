@@ -42,7 +42,7 @@ These native GPUI screenshots are rendered from simulated data via `cargo xtask 
 | <img src="docs/screenshots/en/light-record.png" alt="Monitor in light mode: live reading cards, eight-channel chart and timeline navigator" /><br><sub>**Monitor** · Live cards / 8 channels and 4 axes / timeline navigator</sub> | <img src="docs/screenshots/en/dark-record.png" alt="Monitor in dark mode" /><br><sub>**Monitor** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-pd.png" alt="PD analysis in light mode: message list and three-tier horizontal tables" /><br><sub>**PD analysis** · Message list / PDO summaries / field decoding</sub> | <img src="docs/screenshots/en/dark-pd.png" alt="PD analysis in dark mode" /><br><sub>**PD analysis** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-trigger.png" alt="Protocol control in light mode: PDM, PDO list and detection log" /><br><sub>**Protocol control** · PDM / PDO / protocol detection and voltage requests</sub> | <img src="docs/screenshots/en/dark-trigger.png" alt="Protocol control in dark mode" /><br><sub>**Protocol control** · Dark theme</sub> |
-| <img src="docs/screenshots/en/light-settings.png" alt="Settings in light mode with section navigation, appearance options, and a live font preview" /><br><sub>**Settings** · Theme / custom background / language / font preview</sub> | <img src="docs/screenshots/en/dark-settings.png" alt="Settings in dark mode" /><br><sub>**Settings** · Dark theme</sub> |
+| <img src="docs/screenshots/en/light-settings.png" alt="Settings in light mode with section navigation, appearance options, and a live font preview" /><br><sub>**Settings** · Theme / language / font preview / UI scale</sub> | <img src="docs/screenshots/en/dark-settings.png" alt="Settings in dark mode" /><br><sub>**Settings** · Dark theme</sub> |
 | <img src="docs/screenshots/en/light-detection.png" alt="Protocol detection (Light theme)" /><br><sub>**Protocol detection** · Per-protocol status / voltages / individual evidence</sub> | <img src="docs/screenshots/en/dark-detection.png" alt="Protocol detection (Dark theme)" /><br><sub>**Protocol detection** · Dark theme</sub> |
 
 ### Report styles
@@ -93,7 +93,7 @@ Rendered report samples from the same 120-second simulated recording. Landscape 
 ### Interface
 
 - Tabbed workspaces (Monitor / PD analysis / Protocol control / Settings) with title-bar device connection available everywhere; Protocol control stays visible and activates on supported POWER-Z connections.
-- **System / Light / Dark** themes pair neutral light and graphite surfaces with restrained blue accents, monospaced tabular readings, live mini sparklines, calibrated level meters, and frameless anchored dropdown popovers. Choose a local PNG, JPEG, or WebP background with adjustable opacity and blur.
+- **System / Light / Dark** themes pair neutral light and graphite surfaces with restrained blue accents, monospaced tabular readings, live mini sparklines, calibrated level meters, and frameless anchored dropdown popovers.
 - Live **English, 简体中文, 繁體中文, 日本語** UI switching without dropping connections, recordings, or chart state, with automatic system locale detection (see [Language selection](docs/en/DEVELOPMENT.md#language-selection)).
 - **UI scale 50–200%**; macOS uses native window controls, Windows keeps Win11 Snap Layouts support, and Windows/Linux place window controls on the right.
 

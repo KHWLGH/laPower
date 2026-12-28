@@ -39,8 +39,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn finish_slider(&mut self, cx: &mut Context<Self>) {
-        // Rescaling the controls or decoding a blurred background during the drag
-        // would move the track under the pointer or queue many expensive jobs.
+        // Rescaling the controls during the drag would move the track under the pointer.
         if let Some(slider) = self.settings.slider.take() {
             if slider.value != self.prefs.number(slider.key) {
                 self.apply_number(slider.key, slider.value, cx);

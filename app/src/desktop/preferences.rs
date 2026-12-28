@@ -171,11 +171,6 @@ impl Preferences {
             prefs.values["recordingTempSpool"] = (saved["autoSaveRecording"] != false).into();
         }
         prefs.values["autoSaveRecording"] = prefs.flag("recordingTempSpool").into();
-        if !saved["backgroundOpacity"].is_number() {
-            if let Some(value) = saved["backgroundTransparency"].as_f64() {
-                prefs.values["backgroundOpacity"] = (100. - value.clamp(0., 100.)).into();
-            }
-        }
         prefs.update_locale();
         prefs
     }
@@ -364,7 +359,7 @@ mod tests {
     fn older_settings_keep_custom_offsets_and_recording_recovery_choices() {
         for (field, power) in [("chartCurveShift", 18), ("chartCurveOffset", -18)] {
             let mut settings = json!({
-                "language":"zh-TW", "autoSaveRecording":false, "backgroundTransparency":34,
+                "language":"zh-TW", "autoSaveRecording":false,
                 "shortcuts":{"record":"R"}, "futureSetting":{"data":17},
                 (field):{"voltage":0,"current":0,"power":power,"temp":0}
             });
@@ -373,7 +368,6 @@ mod tests {
             assert_ne!(prefs.t("settings"), "settings");
             assert_eq!(prefs.values["chartCurveNudge"]["power"].as_f64(), Some(0.));
             assert!(!prefs.flag("recordingTempSpool"));
-            assert_eq!(prefs.number("backgroundOpacity"), 66.);
             assert_eq!(prefs.values["shortcuts"]["record"], "R");
             assert_eq!(prefs.values["shortcuts"]["mark"], "M");
             assert_eq!(prefs.values["futureSetting"]["data"], 17);

@@ -114,7 +114,6 @@ impl Desktop {
         Self::observe_quit(cx);
         result.refresh_devices(cx);
         result.init_files(cx);
-        result.load_background(cx);
         if result.page == Page::Settings {
             result.load_fonts(cx);
         }
@@ -216,7 +215,7 @@ impl Desktop {
             saved: Default::default(),
             save_id: 0,
             skin: Skin::new(&prefs, window),
-            skin_key: Skin::cache_key(&prefs, window, false),
+            skin_key: Skin::cache_key(&prefs, window),
             sidebar_view,
             default_mono: default_mono(window),
             size: size(1280., 800.),
@@ -487,15 +486,11 @@ impl Render for Desktop {
                 .unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
-        let wallpaper = self.settings.background.is_some();
-        let next_skin_key = Skin::cache_key(&self.prefs, window, wallpaper);
+        let next_skin_key = Skin::cache_key(&self.prefs, window);
         let s = if next_skin_key.is_some() && next_skin_key == self.skin_key {
             self.skin
         } else {
-            let mut s = Skin::new(&self.prefs, window);
-            if wallpaper {
-                s = s.with_wallpaper();
-            }
+            let s = Skin::new(&self.prefs, window);
             self.skin = s;
             self.skin_key = next_skin_key;
             s
@@ -546,7 +541,6 @@ impl Render for Desktop {
             .on_mouse_move(cx.listener(Self::pointer_moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pointer_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pointer_up))
-            .children(self.background())
             .child(self.titlebar(window, cx))
             .child(content)
             .child(self.statusbar(cx))

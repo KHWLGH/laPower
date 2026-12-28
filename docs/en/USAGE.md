@@ -257,14 +257,9 @@ Click the title-bar gear to open Settings. On macOS you can also press `⌘,` or
 | `Theme` | `Follow system` (default), `Light`, `Dark` |
 | `Language` | `Follow system` (default), 简体中文, 繁體中文, English, 日本語 |
 | `Interface font` / `Monospace & numeric font` | Independently pick installed system fonts for UI text vs. monospace readings, timestamps, chart ticks, and tables (localized to language-specific CJK/Latin controls in Chinese and Japanese; changing one leaves system defaults intact, with the default font name shown, live preview, and `Reset fonts`) |
-| `Custom background` | Select a local PNG, JPG, or WebP image (≤ 25 MB) to persist as backdrop, or `Clear` to reset (no bundled wallpaper) |
-| `Background image opacity` | 0–100%, default 100% (0% hidden, 100% full) |
-| `Background image blur` | 0–40 px, default 14 px (0 px sharp) |
-| `UI scale` | 50–200%, default 100%. Use − / + for steps of five percentage points or click the value to enter and apply a percentage. |
+| `UI scale` | 50–200%, default 100%. Drag the slider (applies on release), use − / + for steps of five percentage points, or click the value to enter and apply a percentage. |
 
 Open either font menu and type part of a localized name or font family to filter the list. Use the arrow keys to move through the results, `Enter` to select, or `Esc` to close.
-
-To adjust background opacity, blur, or UI scale, drag the slider, click the plus or minus button, or click the value to enter a number. Opacity previews while you drag. Blur and UI scale take effect when you release the slider.
 
 Language switches take effect immediately without losing recordings or connections; see [Language selection](DEVELOPMENT.md#language-selection) for locale rules and Linux launch examples.
 

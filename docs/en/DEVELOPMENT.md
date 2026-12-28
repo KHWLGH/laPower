@@ -52,7 +52,7 @@ cargo build --locked --release -p lapower
 cargo xtask --help
 ```
 
-`app/src/desktop/mod.rs` creates the native window. `app/build.rs` generates the icon table. Cargo embeds translations, defaults, icons and notices at compile time. For isolated runs set `LAPOWER_PROFILE_DIR`. Settings and backgrounds go in `data/` and recovery files in `cache/` under that directory.
+`app/src/desktop/mod.rs` creates the native window. `app/build.rs` generates the icon table. Cargo embeds translations, defaults, icons and notices at compile time. For isolated runs set `LAPOWER_PROFILE_DIR`. Settings go in `data/` and recovery files in `cache/` under that directory.
 
 `cargo xtask dist` builds the release executable and native packages for the host in `dist/packages/`. Windows packaging also needs WiX 3.14 (`candle.exe`, `light.exe`, WixUIExtension) and NSIS 3 (`makensis.exe`) on PATH.
 

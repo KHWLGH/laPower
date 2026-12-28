@@ -52,7 +52,7 @@ cargo build --locked --release -p lapower
 cargo xtask --help
 ```
 
-`app/src/desktop/mod.rs` 创建原生窗口，`app/build.rs` 生成图标表。词典、默认设置、图标和许可文本在编译时嵌入。指定 `LAPOWER_PROFILE_DIR` 可将设置和背景隔离到 `data/`，恢复文件放入 `cache/`。
+`app/src/desktop/mod.rs` 创建原生窗口，`app/build.rs` 生成图标表。词典、默认设置、图标和许可文本在编译时嵌入。指定 `LAPOWER_PROFILE_DIR` 可将设置隔离到 `data/`，恢复文件放入 `cache/`。
 
 `cargo xtask dist` 构建当前平台发布程序及安装包，输出位于 `dist/packages/`。Windows 打包还需要 PATH 中的 WiX 3.14（`candle.exe`、`light.exe`、WixUIExtension）和 NSIS 3（`makensis.exe`）。
 

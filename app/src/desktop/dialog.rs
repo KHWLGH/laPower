@@ -656,11 +656,7 @@ impl Desktop {
             Font(key) => body = self.font_list(key, cx),
             Number(key) => {
                 let (min, max, _) = settings::numeric_bounds(key);
-                let unit = match key {
-                    "backgroundBlur" => "px",
-                    "recordLimitMb" => "MB",
-                    _ => "%",
-                };
+                let unit = if key == "recordLimitMb" { "MB" } else { "%" };
                 let invalid = self.fields.contains_key("number")
                     && !self
                         .value("number", cx)

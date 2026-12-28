@@ -164,13 +164,12 @@ pub(super) struct Skin {
 pub struct SkinKey {
     dark: bool,
     scale_bits: u32,
-    wallpaper: bool,
 }
 
 impl Skin {
     /// Returns a fast cache key when default channel colors are active; returns
     /// `None` when custom `channelColors` overrides are present so edits apply immediately.
-    pub fn cache_key(prefs: &Preferences, window: &Window, wallpaper: bool) -> Option<SkinKey> {
+    pub fn cache_key(prefs: &Preferences, window: &Window) -> Option<SkinKey> {
         if prefs
             .values
             .get("channelColors")
@@ -191,7 +190,6 @@ impl Skin {
         Some(SkinKey {
             dark,
             scale_bits: scale.to_bits(),
-            wallpaper,
         })
     }
 
@@ -270,17 +268,6 @@ impl Skin {
             rec: danger,
             colors,
         }
-    }
-
-    /// Adapt surface opacity cleanly when a custom wallpaper image is active.
-    /// Translucent alpha hairlines (`grid`/`line`/`line_strong`) blend naturally without change.
-    pub fn with_wallpaper(mut self) -> Self {
-        self.chrome = self.chrome.opacity(if self.dark { 0.88 } else { 0.90 });
-        self.panel = self.panel.opacity(if self.dark { 0.86 } else { 0.89 });
-        self.plot_bg = self.plot_bg.opacity(if self.dark { 0.88 } else { 0.92 });
-        self.surface = self.surface.opacity(if self.dark { 0.90 } else { 0.92 });
-        self.raised = self.raised.opacity(if self.dark { 0.96 } else { 0.97 });
-        self
     }
 
     pub fn p(self, value: f32) -> Pixels {

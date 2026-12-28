@@ -82,8 +82,6 @@
   "signedCurrent": false,
   "uiScalePercent": 100,
   "theme": "system",
-  "backgroundOpacity": 100,
-  "backgroundBlur": 14,
   "language": "auto",
   "realtimePanelWidth": 250,
   "pdSplitSide": false,

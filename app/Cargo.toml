@@ -44,7 +44,7 @@ gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit", 
 async-channel = "2.5"
 chrono.workspace = true
 dirs = "6"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.16"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "time", "net"] }
@@ -53,7 +53,6 @@ serde_json.workspace = true
 hidapi.workspace = true
 witrn-hid.workspace = true
 km003c.workspace = true
-base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "system-proxy"] }
 semver = "1"
 sys-locale.workspace = true
