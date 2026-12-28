@@ -53,13 +53,12 @@ pub(crate) fn drain_pd_pending(
 /// Keep the stopped session until its final seq has been acknowledged.
 pub(crate) fn drain_device_task(task: &mut BackgroundTask) -> Result<Option<stream::End>, String> {
     task.running.store(false, Ordering::Release);
-    let mut panicked = false;
     for join in task.joins.drain(..) {
         // Even after a producer failure the consumer must be joined. Dropping
         // the remaining handles would allow it to outlive a reconnect.
-        panicked |= join.join().is_err();
+        task.panicked |= join.join().is_err();
     }
-    if panicked {
+    if task.panicked {
         return Err("device worker panicked".into());
     }
     match &task.session {
@@ -81,8 +80,8 @@ pub(crate) fn stop_task(slot: &mut Option<BackgroundTask>) {
 /// 终态逃生口的前半段：校验并取回末包回执，不动 `consumed`。
 ///
 /// 与 `drain_device_task` 分开放，是为了让 `shutdown` 的严格校验一字不改地继续守着
-/// 正常路径。走到这里的生产端已经停止、线程已 join、`end` 已定稿，屏障保护的样本
-/// 不会再出现；此时只剩「放行销毁」与「整个进程再也退不出去」两个选项。
+/// 正常路径。走到这里的生产端已经停止、线程已 join、`end` 已定稿（或工作线程已 panic
+/// 退出），屏障保护的样本不会再出现；此时只剩「放行销毁」与「整个进程再也退不出去」两个选项。
 /// 这里绝不写 `consumed`——空洞仍然是未消费。
 pub(crate) fn abandon_device_task(
     task: &mut BackgroundTask,
@@ -100,13 +99,15 @@ pub(crate) fn abandon_device_task(
     if session.generation != generation {
         return Err("stale stream generation".into());
     }
-    let end = session
-        .end
-        .lock()
-        .map_err(|_| "stream end state poisoned")?
-        .clone()
-        .ok_or("no stream end receipt to abandon")?;
-    Ok(Some(end))
+    let end = match session.end.lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) if task.panicked => None,
+        Err(_) => return Err("stream end state poisoned".into()),
+    };
+    if end.is_none() && !task.panicked {
+        return Err("no stream end receipt to abandon".into());
+    }
+    Ok(end)
 }
 
 /// 枚举所有已连接的设备：维简 HID 仪表与 POWER-Z KM003C / KM002C
@@ -203,6 +204,26 @@ pub(crate) struct SessionSeed {
     pub running: Arc<AtomicBool>,
 }
 
+struct EmitGuard {
+    armed: bool,
+    generation: u64,
+    running: Arc<AtomicBool>,
+    feed: Arc<Feed>,
+}
+
+impl Drop for EmitGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.running.store(false, Ordering::Release);
+            self.feed.fail(self.generation);
+            self.feed.send(Notice::StreamError {
+                generation: self.generation,
+                error: "device worker panicked".into(),
+            });
+        }
+    }
+}
+
 /// 为已打开的设备启动发射线程与读线程，并装入设备槽。
 ///
 /// `build` 在分配 generation 之后构造采集源，可以顺带启动附属线程；附属线程排在
@@ -246,6 +267,12 @@ where
     // generation before that can happen.
     let opened = feed.open(generation);
     let emit_join = thread::spawn(move || {
+        let mut guard = EmitGuard {
+            armed: true,
+            generation,
+            running: Arc::clone(&emit_running),
+            feed: Arc::clone(&feed),
+        };
         let result = opened.and_then(|()| {
             stream::emit_loop(
                 rx,
@@ -257,8 +284,10 @@ where
                 |samples, pds, end| feed.consume(samples, pds, end, &emit_consumed),
             )
         });
+        guard.armed = false;
         if let Err(error) = result {
             emit_running.store(false, Ordering::Release);
+            feed.fail(generation);
             feed.send(Notice::StreamError { generation, error });
         }
     });
@@ -293,6 +322,7 @@ where
             consumed,
             end,
         }),
+        panicked: false,
     });
 
     stream::Open {
@@ -315,19 +345,33 @@ pub(crate) fn drain(
         if stale {
             return Ok(None);
         }
-        let result = slot.as_mut().map(drain_device_task).transpose()?.flatten();
+        let result = slot.as_mut().map(drain_device_task).transpose();
         *state
             .current_device_info
             .lock()
             .map_err(|_| "设备信息状态已损坏")? = None;
-        Ok(result)
+        Ok(result?.flatten())
     })();
     result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
 }
 
+fn clear_retired_session_state(state: &AppState, generation: Option<u64>) {
+    if let Ok(mut info) = state.current_device_info.lock() {
+        *info = None;
+    }
+    if let Some(g) = generation {
+        if let Ok(mut control) = state.km003c.lock() {
+            if control.as_ref().is_some_and(|c| c.generation == g) {
+                *control = None;
+            }
+        }
+    }
+}
+
 /// 退休一个终态会话：让已经死掉的连接不再把「断开 / 重连 / 退出」全部锁死。
 ///
-/// 只接受已经停止且已有末包回执的会话，并且不改写 `consumed`，所以空洞依旧算未消费。
+/// 只接受已经停止、已回收线程且已有末包回执（或工作线程已 panic）的会话，
+/// 并且不改写 `consumed`，所以空洞依旧算未消费。
 /// `shutdown` 的校验保持原样——放宽只发生在这条显式路径上。
 pub(crate) fn abandon(
     generation: u64,
@@ -340,7 +384,32 @@ pub(crate) fn abandon(
         };
         let end = abandon_device_task(task, generation)?;
         slot.take();
+        clear_retired_session_state(state, Some(generation));
         Ok(end)
+    })();
+    result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
+}
+
+/// 退休已停止且已 join 的 panic 会话（用于调用方不持有 generation 的退出兜底路径）。
+pub(crate) fn abandon_panicked(state: &AppState) -> Result<(), crate::app_error::AppError> {
+    let result: Result<(), String> = (|| {
+        let mut slot = state.device_task.lock().map_err(|_| "设备任务状态已损坏")?;
+        let Some(task) = slot.as_ref() else {
+            return Ok(());
+        };
+        if task.running.load(Ordering::Acquire) {
+            return Err("cannot abandon a running stream".into());
+        }
+        if !task.joins.is_empty() {
+            return Err("join all stream workers before retiring the session".into());
+        }
+        if !task.panicked {
+            return Err("stream session did not panic".into());
+        }
+        let gen_id = task.session.as_ref().map(|s| s.generation);
+        slot.take();
+        clear_retired_session_state(state, gen_id);
+        Ok(())
     })();
     result.map_err(|detail| crate::app_error::AppError::new("backendFailure", detail))
 }
@@ -405,19 +474,19 @@ pub(crate) fn set_rate(
             let slot = state.device_task.lock().map_err(|_| "设备任务状态已损坏")?;
             let live = slot
                 .as_ref()
-                .filter(|task| task.running.load(Ordering::Acquire))
-                .filter(|task| {
-                    // 仅对匹配代次下速率命令；旧连接的迟到命令不得改新代。
-                    task.session
-                        .as_ref()
-                        .is_some_and(|s| generation.is_none_or(|g| s.generation == g))
-                });
+                .filter(|task| task.running.load(Ordering::Acquire));
             if let Some(task) = live {
                 let session = task.session.as_ref().ok_or("no stream session")?;
+                // 仅对匹配代次下速率命令；旧连接的迟到命令不得改新代。
+                if generation.is_some_and(|g| session.generation != g) {
+                    return Err("stale or stopped stream generation".into());
+                }
                 session
                     .controls
                     .try_send(stream::Control::Rate { rate, reply })
                     .map_err(|e| format!("sample rate control unavailable: {e}"))?;
+            } else if generation.is_some() {
+                return Err("stale or stopped stream generation".into());
             } else {
                 state.sample_rate.store(rate, Ordering::Release);
                 return Ok(None);
@@ -439,6 +508,9 @@ pub(crate) fn finish_shutdown(
         {
             let slot = state.device_task.lock().map_err(|_| "设备任务状态已损坏")?;
             if let Some(task) = slot.as_ref() {
+                if task.panicked {
+                    return Err("device worker panicked".into());
+                }
                 let session = task.session.as_ref().ok_or("no stream session")?;
                 let end = session
                     .end

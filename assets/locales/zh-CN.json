@@ -526,6 +526,7 @@
   "videoSpaceInsufficient": "磁盘空间不足，无法导出报告。",
   "videoStart": "生成视频",
   "videoTargetBitrate": "目标 {mbps} Mbps · 文件大小随内容变化",
+  "videoTempTargetInvalid": "报告导出目标路径无效或无法写入。",
   "videoTheme": "主题",
   "voltage": "电压",
   "voltageBelow": "电压 <",

@@ -9,7 +9,7 @@ use crate::bits::{bits, bsl, flag, hex_upper, num, py_float, sl, Order};
 use crate::context::Ctx;
 use crate::error::{ParseError, Result};
 use crate::header::needs_previous_chunk;
-use crate::metadata::{Metadata, Raw, Value};
+use crate::metadata::{ChunkIdentity, ChunkState, Metadata, Raw, Value};
 use crate::pdo::{parse_pdo, parse_sink_pdo};
 use crate::vdo;
 
@@ -24,22 +24,46 @@ pub(crate) fn parse(
     ctx: &Ctx<'_>,
 ) -> Result<Metadata> {
     match message_type {
-        "Source_Capabilities_Extended" => source_capabilities_extended(data, bit_loc),
+        "Source_Capabilities_Extended" => {
+            let len = checked_body_size(data, ctx, "SCEDB", 24)?;
+            source_capabilities_extended(data, bit_loc, len)
+        }
         "Status" => status(data, bit_loc, ctx),
-        "Get_Battery_Cap" => battery_ref(data, bit_loc, "GBCDB", "Battery Cap Ref"),
-        "Get_Battery_Status" => battery_ref(data, bit_loc, "GBSDB", "Battery Status Ref"),
-        "Battery_Capabilities" => battery_capabilities(data, bit_loc),
-        "Get_Manufacturer_Info" => get_manufacturer_info(data, bit_loc),
+        "Get_Battery_Cap" => {
+            let _ = checked_body_size(data, ctx, "GBCDB", 1)?;
+            battery_ref(data, bit_loc, "GBCDB", "Battery Cap Ref")
+        }
+        "Get_Battery_Status" => {
+            let _ = checked_body_size(data, ctx, "GBSDB", 1)?;
+            battery_ref(data, bit_loc, "GBSDB", "Battery Status Ref")
+        }
+        "Battery_Capabilities" => {
+            let _ = checked_body_size(data, ctx, "BCDB", 9)?;
+            battery_capabilities(data, bit_loc)
+        }
+        "Get_Manufacturer_Info" => {
+            let _ = checked_body_size(data, ctx, "GMIDB", 2)?;
+            get_manufacturer_info(data, bit_loc)
+        }
         "Manufacturer_Info" => manufacturer_info(data, bit_loc, ctx),
         "Security_Request" => blob(data, bit_loc, ctx, "SRQDB"),
         "Security_Response" => blob(data, bit_loc, ctx, "SRPDB"),
         "Firmware_Update_Request" => blob(data, bit_loc, ctx, "FRQDB"),
         "Firmware_Update_Response" => blob(data, bit_loc, ctx, "FRPDB"),
-        "PPS_Status" => pps_status(data, bit_loc),
+        "PPS_Status" => {
+            let _ = checked_body_size(data, ctx, "PPSSDB", 4)?;
+            pps_status(data, bit_loc)
+        }
         "Country_Info" => country_info(data, bit_loc, ctx),
         "Country_Codes" => country_codes(data, bit_loc, ctx),
-        "Sink_Capabilities_Extended" => sink_capabilities_extended(data, bit_loc),
-        "Extended_Control" => extended_control(data, bit_loc),
+        "Sink_Capabilities_Extended" => {
+            let len = checked_body_size(data, ctx, "SKEDB", 21)?;
+            sink_capabilities_extended(data, bit_loc, len)
+        }
+        "Extended_Control" => {
+            let _ = checked_body_size(data, ctx, "ECDB", 2)?;
+            extended_control(data, bit_loc)
+        }
         "EPR_Source_Capabilities" => epr_capabilities(data, bit_loc, ctx, false),
         "EPR_Sink_Capabilities" => epr_capabilities(data, bit_loc, ctx, true),
         "Vendor_Defined_Extended" => vendor_defined_extended(data, bit_loc, ctx),
@@ -84,6 +108,15 @@ fn byte(data: &[u8], i: usize, field: &'static str) -> Result<u8> {
 fn payload_size(ctx: &Ctx<'_>, field: &'static str, min: usize) -> Result<usize> {
     let size = ctx.data_size(field)?;
     if size < min {
+        return Err(ParseError::Truncated { field });
+    }
+    Ok(size)
+}
+
+/// Validate `Data Size >= min` and confirm the wire slice holds at least `Data Size` bytes.
+fn checked_body_size(data: &[u8], ctx: &Ctx<'_>, field: &'static str, min: usize) -> Result<usize> {
+    let size = payload_size(ctx, field, min)?;
+    if data.len() < size {
         return Err(ParseError::Truncated { field });
     }
     Ok(size)
@@ -148,8 +181,12 @@ fn overload_profile(
 
 // ------------------------------------------------ Source_Capabilities_Extended
 
-fn source_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
+fn source_capabilities_extended(data: &[u8], bit_loc: (u32, u32), len: usize) -> Result<Metadata> {
     const F: &str = "SCEDB";
+
+    if len < 24 || data.len() < len {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     let vr = f(data, 10, 11);
     let voltage_regulation = vec![
@@ -325,13 +362,16 @@ fn source_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Meta
             "SPR Source PDP Rating",
             format!("{}W", byte(data, 23, F)?),
         ),
-        Metadata::new(
+    ]);
+    // PD 3.0 SCEDB is 24 bytes; byte 24 (`EPR Source PDP Rating`) was added in PD 3.1.
+    if len >= 25 {
+        fields.push(Metadata::new(
             f(data, 24, 25),
             loc(24, 25),
             "EPR Source PDP Rating",
             format!("{}W", byte(data, 24, F)?),
-        ),
-    ]);
+        ));
+    }
 
     Ok(Metadata::new(
         bits(data, Order::Big),
@@ -345,6 +385,8 @@ fn source_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Meta
 
 fn status(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
     const F: &str = "SDB";
+
+    let len = checked_body_size(data, ctx, F, 5)?;
 
     let internal_temp = byte(data, 0, F)?;
     let mut fields = vec![Metadata::new(
@@ -454,85 +496,91 @@ fn status(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
         ),
     ]);
 
-    let ps = f(data, 5, 6);
-    let power_status = vec![
-        Metadata::reserved(sl(&ps, 7, 8), (0, 0)),
-        Metadata::new(
-            sl(&ps, 6, 7),
-            (1, 1),
-            "Cable Supported Current",
-            flag(sl(&ps, 6, 7), F)?,
-        ),
-        Metadata::new(
-            sl(&ps, 5, 6),
-            (2, 2),
-            "Sourcing Other Ports",
-            flag(sl(&ps, 5, 6), F)?,
-        ),
-        Metadata::new(
-            sl(&ps, 4, 5),
-            (3, 3),
-            "Insufficient External Power",
-            flag(sl(&ps, 4, 5), F)?,
-        ),
-        Metadata::new(
-            sl(&ps, 3, 4),
-            (4, 4),
-            "Event Flags in Place",
-            flag(sl(&ps, 3, 4), F)?,
-        ),
-        Metadata::new(
-            sl(&ps, 2, 3),
-            (5, 5),
-            "Temperature",
-            flag(sl(&ps, 2, 3), F)?,
-        ),
-        Metadata::reserved(sl(&ps, 0, 2), (7, 6)),
-    ];
-    fields.push(Metadata::new(
-        ps,
-        loc(5, 6),
-        "Power Status",
-        Value::List(power_status),
-    ));
+    // PD 3.0 v1.x SDB is 5 bytes; byte 5 (`Power Status`) and byte 6 (`Power State Change`)
+    // were added in later revisions.
+    if len >= 6 {
+        let ps = f(data, 5, 6);
+        let power_status = vec![
+            Metadata::reserved(sl(&ps, 7, 8), (0, 0)),
+            Metadata::new(
+                sl(&ps, 6, 7),
+                (1, 1),
+                "Cable Supported Current",
+                flag(sl(&ps, 6, 7), F)?,
+            ),
+            Metadata::new(
+                sl(&ps, 5, 6),
+                (2, 2),
+                "Sourcing Other Ports",
+                flag(sl(&ps, 5, 6), F)?,
+            ),
+            Metadata::new(
+                sl(&ps, 4, 5),
+                (3, 3),
+                "Insufficient External Power",
+                flag(sl(&ps, 4, 5), F)?,
+            ),
+            Metadata::new(
+                sl(&ps, 3, 4),
+                (4, 4),
+                "Event Flags in Place",
+                flag(sl(&ps, 3, 4), F)?,
+            ),
+            Metadata::new(
+                sl(&ps, 2, 3),
+                (5, 5),
+                "Temperature",
+                flag(sl(&ps, 2, 3), F)?,
+            ),
+            Metadata::reserved(sl(&ps, 0, 2), (7, 6)),
+        ];
+        fields.push(Metadata::new(
+            ps,
+            loc(5, 6),
+            "Power Status",
+            Value::List(power_status),
+        ));
+    }
 
-    let psc = f(data, 6, 7);
-    let power_state_change = vec![
-        Metadata::new(
-            sl(&psc, 5, 8),
-            (2, 0),
-            "New Power State",
-            match sl(&psc, 5, 8) {
-                "000" => "Status Not Supported",
-                "001" => "S0",
-                "010" => "Modern Standby",
-                "011" => "S3",
-                "100" => "S4",
-                "101" => "S5",
-                "110" => "G3",
-                _ => "Reserved",
-            },
-        ),
-        Metadata::new(
-            sl(&psc, 2, 5),
-            (5, 3),
-            "New Power State indicator",
-            match sl(&psc, 2, 5) {
-                "000" => "Off LED",
-                "001" => "On LED",
-                "010" => "Blinking LED",
-                "011" => "Breathing LED",
-                _ => "Reserved",
-            },
-        ),
-        Metadata::reserved(sl(&psc, 0, 2), (7, 6)),
-    ];
-    fields.push(Metadata::new(
-        psc,
-        loc(6, 7),
-        "Power State Change",
-        Value::List(power_state_change),
-    ));
+    if len >= 7 {
+        let psc = f(data, 6, 7);
+        let power_state_change = vec![
+            Metadata::new(
+                sl(&psc, 5, 8),
+                (2, 0),
+                "New Power State",
+                match sl(&psc, 5, 8) {
+                    "000" => "Status Not Supported",
+                    "001" => "S0",
+                    "010" => "Modern Standby",
+                    "011" => "S3",
+                    "100" => "S4",
+                    "101" => "S5",
+                    "110" => "G3",
+                    _ => "Reserved",
+                },
+            ),
+            Metadata::new(
+                sl(&psc, 2, 5),
+                (5, 3),
+                "New Power State indicator",
+                match sl(&psc, 2, 5) {
+                    "000" => "Off LED",
+                    "001" => "On LED",
+                    "010" => "Blinking LED",
+                    "011" => "Breathing LED",
+                    _ => "Reserved",
+                },
+            ),
+            Metadata::reserved(sl(&psc, 0, 2), (7, 6)),
+        ];
+        fields.push(Metadata::new(
+            psc,
+            loc(6, 7),
+            "Power State Change",
+            Value::List(power_state_change),
+        ));
+    }
 
     Ok(Metadata::new(
         bits(data, Order::Big),
@@ -561,6 +609,10 @@ fn battery_ref(
 
 fn battery_capabilities(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "BCDB";
+
+    if data.len() < 9 {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     /// A 16-bit capacity in 0.1 Wh, with the two sentinel values the spec reserves.
     fn capacity(raw: &str, unknown: &'static str) -> Result<Value> {
@@ -614,6 +666,10 @@ fn battery_capabilities(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
 fn get_manufacturer_info(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "GMIDB";
 
+    if data.len() < 2 {
+        return Err(ParseError::Truncated { field: F });
+    }
+
     let target = byte(data, 0, F)?;
     let fields = vec![
         Metadata::new(
@@ -650,7 +706,7 @@ fn manufacturer_info(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<
     const F: &str = "MIDB";
 
     // VID and PID are 4 bytes before the string starts; anything shorter is truncated.
-    let data_size = payload_size(ctx, F, 4)?;
+    let data_size = checked_body_size(data, ctx, F, 4)?;
     let text = bsl(data, 4, data_size);
     let fields = vec![
         Metadata::new(f(data, 0, 2), loc(0, 2), "VID", hex_le(data, 0, 2)),
@@ -675,6 +731,10 @@ fn manufacturer_info(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<
 
 fn pps_status(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "PPSSDB";
+
+    if data.len() < 4 {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     let voltage_raw = f(data, 0, 2);
     let current_raw = f(data, 2, 3);
@@ -739,7 +799,7 @@ fn country_info(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metad
     const F: &str = "CIDB";
 
     // Country code and reserved byte pair come before the country-specific data.
-    let data_size = payload_size(ctx, F, 4)?;
+    let data_size = checked_body_size(data, ctx, F, 4)?;
     let fields = vec![
         Metadata::new(
             f(data, 0, 2),
@@ -767,7 +827,7 @@ fn country_info(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metad
 fn country_codes(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
     const F: &str = "CCDB";
 
-    let data_size = ctx.data_size(F)?;
+    let data_size = checked_body_size(data, ctx, F, 2)?;
     let mut fields = vec![
         Metadata::new(f(data, 0, 1), loc(0, 1), "Length", byte(data, 0, F)? as u64),
         Metadata::reserved(f(data, 1, 2), loc(1, 2)),
@@ -794,8 +854,12 @@ fn country_codes(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Meta
 
 // -------------------------------------------------- Sink_Capabilities_Extended
 
-fn sink_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
+fn sink_capabilities_extended(data: &[u8], bit_loc: (u32, u32), len: usize) -> Result<Metadata> {
     const F: &str = "SKEDB";
+
+    if len < 21 || data.len() < len || matches!(len, 22 | 23) {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     let load_step = f(data, 11, 12);
     let slc = f(data, 12, 14);
@@ -870,7 +934,7 @@ fn sink_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Metada
         Ok(format!("{}W", num(sl(raw, 1, 8), F)?))
     }
 
-    let fields = vec![
+    let mut fields = vec![
         Metadata::new(f(data, 0, 2), loc(0, 2), "VID", hex_le(data, 0, 2)),
         Metadata::new(f(data, 2, 4), loc(2, 4), "PID", hex_le(data, 2, 4)),
         // The original printed bytes 0..2 here, repeating the VID.
@@ -959,25 +1023,30 @@ fn sink_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Metada
             "SPR Sink Maximum PDP",
             spr_pdp(&f(data, 20, 21))?,
         ),
-        Metadata::new(
-            f(data, 21, 22),
-            loc(21, 22),
-            "EPR Sink Minimum PDP",
-            format!("{}W", num(&f(data, 21, 22), F)?),
-        ),
-        Metadata::new(
-            f(data, 22, 23),
-            loc(22, 23),
-            "EPR Sink Operational PDP",
-            format!("{}W", num(&f(data, 22, 23), F)?),
-        ),
-        Metadata::new(
-            f(data, 23, 24),
-            loc(23, 24),
-            "EPR Sink Maximum PDP",
-            format!("{}W", num(&f(data, 23, 24), F)?),
-        ),
     ];
+    // PD 3.0 SKEDB is 21 bytes; bytes 21..24 (`EPR Sink ... PDP`) were added in PD 3.1.
+    if len >= 24 {
+        fields.extend([
+            Metadata::new(
+                f(data, 21, 22),
+                loc(21, 22),
+                "EPR Sink Minimum PDP",
+                format!("{}W", num(&f(data, 21, 22), F)?),
+            ),
+            Metadata::new(
+                f(data, 22, 23),
+                loc(22, 23),
+                "EPR Sink Operational PDP",
+                format!("{}W", num(&f(data, 22, 23), F)?),
+            ),
+            Metadata::new(
+                f(data, 23, 24),
+                loc(23, 24),
+                "EPR Sink Maximum PDP",
+                format!("{}W", num(&f(data, 23, 24), F)?),
+            ),
+        ]);
+    }
 
     Ok(Metadata::new(
         bits(data, Order::Big),
@@ -991,6 +1060,10 @@ fn sink_capabilities_extended(data: &[u8], bit_loc: (u32, u32)) -> Result<Metada
 
 fn extended_control(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "ECDB";
+
+    if data.len() < 2 {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     let fields = vec![
         Metadata::new(
@@ -1035,6 +1108,8 @@ enum Chunk {
         num_objs: Option<f64>,
         /// The chunk number a continuation of this reassembly must carry.
         next_chunk: u64,
+        /// Identity (`SOP*`, `Message Type`, `Data Size`) of the message in flight.
+        identity: ChunkIdentity,
     },
 }
 
@@ -1050,6 +1125,10 @@ fn assemble(field: &'static str, data: &[u8], ctx: &Ctx<'_>, track_objs: bool) -
         return Ok(Chunk::Requested);
     }
 
+    let is_chunked = ex_header
+        .get(crate::fields::CHUNKED)
+        .and_then(|m| m.value().as_bool())
+        == Some(true);
     let data_size = ctx.data_size(field)?;
     let chunk_no = ex_header
         .get(crate::fields::CHUNK_NUMBER)
@@ -1057,6 +1136,25 @@ fn assemble(field: &'static str, data: &[u8], ctx: &Ctx<'_>, track_objs: bool) -
         .filter(|n| *n >= 0)
         .map(|n| n as u64)
         .ok_or(ParseError::Truncated { field })?;
+
+    let identity = ChunkIdentity {
+        sop: ctx.sop,
+        message_type: ctx.message_type().to_owned(),
+        data_size,
+    };
+
+    if !is_chunked {
+        if data.len() < data_size {
+            return Err(ParseError::Truncated { field });
+        }
+        return Ok(Chunk::Assembled {
+            full_data: data[..data_size].to_vec(),
+            complete: true,
+            num_objs: track_objs.then_some((data_size / 4) as f64),
+            next_chunk: chunk_no + 1,
+            identity,
+        });
+    }
 
     // Half an object of every chunk is spent on the extended header, so the running
     // object count advances by `num_objs - 0.5` per chunk.
@@ -1073,10 +1171,9 @@ fn assemble(field: &'static str, data: &[u8], ctx: &Ctx<'_>, track_objs: bool) -
             field,
         })?;
 
-        // Chunks arrive in order or not at all. A chunk that does not continue the
-        // reassembly in flight has a predecessor we never saw, and concatenating it
-        // anyway would present two unrelated fragments as one message.
-        if previous.chunk_next() != Some(chunk_no) {
+        // Chunks arrive in order or not at all, and must continue the same
+        // extended message (`SOP*`, `Message Type`, `Data Size`).
+        if previous.chunk_next() != Some(chunk_no) || previous.chunk_identity() != Some(&identity) {
             return Err(ParseError::MissingContext {
                 which: "last_ext",
                 field,
@@ -1106,6 +1203,7 @@ fn assemble(field: &'static str, data: &[u8], ctx: &Ctx<'_>, track_objs: bool) -
         complete,
         num_objs: track_objs.then_some(num_objs),
         next_chunk: chunk_no + 1,
+        identity,
     })
 }
 
@@ -1124,12 +1222,13 @@ fn chunked(
 
     match chunk {
         Chunk::Requested => Ok(Metadata::new(raw.clone(), bit_loc, field, Value::None)
-            .with_chunks(Raw::Bits(raw), Value::None, None, None, None)),
+            .with_chunks(Raw::Bits(raw), Value::None, None)),
         Chunk::Assembled {
             full_data,
             complete,
             num_objs,
             next_chunk,
+            identity,
         } => {
             let assembled = if complete {
                 value(&full_data)?
@@ -1140,9 +1239,12 @@ fn chunked(
             Ok(Metadata::new(raw, bit_loc, field, assembled).with_chunks(
                 full_raw,
                 this_chunk,
-                Some(full_data),
-                num_objs,
-                Some(next_chunk),
+                Some(ChunkState {
+                    full_data,
+                    full_num_objs: num_objs,
+                    next_chunk,
+                    identity,
+                }),
             ))
         }
     }
@@ -1167,6 +1269,16 @@ fn epr_capabilities(
     sink: bool,
 ) -> Result<Metadata> {
     const F: &str = "Data Block";
+
+    let ex_header = ctx.ex_header(F)?;
+    let is_chunked = ex_header
+        .get(crate::fields::CHUNKED)
+        .and_then(|m| m.value().as_bool())
+        == Some(true);
+    let data_size = ctx.data_size(F)?;
+    if !is_chunked && (data_size < 4 || data_size % 4 != 0) {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     let prop = ctx.prop_protocol;
     let chunk = assemble(F, data, ctx, true)?;
@@ -1345,7 +1457,7 @@ mod tests {
         // VID 0x1234, PID 0x5678, XID 0xAABBCCDD. The original echoed the VID here.
         let mut data = vec![0x34, 0x12, 0x78, 0x56, 0xDD, 0xCC, 0xBB, 0xAA];
         data.resize(25, 0);
-        let body = source_capabilities_extended(&data, (32, 231)).unwrap();
+        let body = source_capabilities_extended(&data, (32, 231), data.len()).unwrap();
         assert_eq!(body.get("VID").unwrap().value().as_str(), Some("0x1234"));
         assert_eq!(
             body.get("XID").unwrap().value().as_str(),
@@ -1536,10 +1648,10 @@ mod tests {
     /// and `"".bytes().all(..)` is vacuously true — so it read as padding.
     #[test]
     fn an_epr_object_past_the_end_of_the_block_is_truncated_not_empty() {
-        // Seven objects claimed — so six after the extended header — but the block
-        // carries one PDO and nothing more. `Data Size` is covered, so reassembly
-        // reports complete and the objects really are decoded.
-        let (h, ex) = headers(7, false, 0, 4);
+        // Seven objects claimed in a chunked block — so six after the extended header —
+        // but the block carries one PDO and nothing more. `Data Size` is covered, so
+        // reassembly reports complete and the objects really are decoded.
+        let (h, ex) = headers(7, true, 0, 4);
         let body = epr_capabilities(
             &[0x2C, 0x91, 0x01, 0x08],
             (32, 63),
@@ -1555,5 +1667,64 @@ mod tests {
             ),
             "{body:?}"
         );
+    }
+
+    #[test]
+    fn pd30_extended_blocks_and_truncated_bodies_are_handled_accurately() {
+        // PD 3.0 24-byte SCEDB (no EPR Source PDP Rating byte).
+        let mut scedb = vec![0u8; 24];
+        scedb[23] = 100;
+        let body = source_capabilities_extended(&scedb, (32, 223), 24).unwrap();
+        assert_eq!(
+            body.get("SPR Source PDP Rating").unwrap().value().as_str(),
+            Some("100W")
+        );
+        assert!(body.get("EPR Source PDP Rating").is_none());
+
+        // PD 3.0 21-byte SKEDB (no EPR Sink PDP bytes).
+        let mut skedb = vec![0u8; 21];
+        skedb[10] = 1;
+        skedb[20] = 65;
+        let body = sink_capabilities_extended(&skedb, (32, 199), 21).unwrap();
+        assert_eq!(
+            body.get("SPR Sink Maximum PDP").unwrap().value().as_str(),
+            Some("65W")
+        );
+        assert!(body.get("EPR Sink Maximum PDP").is_none());
+
+        // PD 3.0 v1.x 5-byte SDB (no Power Status or Power State Change).
+        let (h, ex) = headers(2, true, 0, 5);
+        let body = status(
+            &[30, 0x02, 0x00, 0x00, 0x01, 0x00],
+            (32, 79),
+            &ctx(&h, &ex, None),
+        )
+        .unwrap();
+        assert_eq!(
+            body.get("Temperature Status").unwrap().value().as_str(),
+            Some("Normal")
+        );
+        assert!(body.get("Power Status").is_none());
+        assert!(body.get("Power State Change").is_none());
+
+        // Truncated MIDB, CIDB, CCDB, and ECDB must fail with Truncated.
+        let (h, ex) = headers(1, false, 0, 20);
+        assert!(matches!(
+            manufacturer_info(&[], (32, 32), &ctx(&h, &ex, None)),
+            Err(ParseError::Truncated { field: "MIDB" })
+        ));
+        assert!(matches!(
+            country_info(b"US", (32, 47), &ctx(&h, &ex, None)),
+            Err(ParseError::Truncated { field: "CIDB" })
+        ));
+        let (h, ex) = headers(1, false, 0, 500);
+        assert!(matches!(
+            country_codes(&[0x04, 0x00], (32, 47), &ctx(&h, &ex, None)),
+            Err(ParseError::Truncated { field: "CCDB" })
+        ));
+        assert!(matches!(
+            extended_control(&[0x01], (32, 39)),
+            Err(ParseError::Truncated { field: "ECDB" })
+        ));
     }
 }

@@ -94,7 +94,7 @@ pub(in crate::desktop) fn save(
             (
                 item.label.clone(),
                 t(detection::state_key(item.state)),
-                details.join("  ·  "),
+                details.join(" · "),
                 item.state == DetectionState::Supported,
             )
         })

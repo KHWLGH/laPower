@@ -106,6 +106,7 @@ impl SidebarLabels {
 struct SidebarState {
     skin: Skin,
     mono: SharedString,
+    ui_font: SharedString,
     locale: &'static str,
     width: f32,
     window_height: f32,
@@ -126,9 +127,14 @@ pub(super) struct SidebarView {
 }
 
 impl SidebarView {
-    fn matches(&self, key: &SidebarKey, mono: &SharedString) -> bool {
-        self.key.as_ref() == Some(key)
-            && self.state.as_ref().is_some_and(|state| state.mono == *mono)
+    fn matches(&self, key: &SidebarKey, mono: &SharedString, ui_font: &SharedString) -> bool {
+        if self.key.as_ref() != Some(key) {
+            return false;
+        }
+        let Some(state) = &self.state else {
+            return false;
+        };
+        state.mono == *mono && state.ui_font == *ui_font
     }
 
     fn update(&mut self, key: SidebarKey, state: SidebarState, prefs: &Preferences) {
@@ -892,8 +898,9 @@ impl Desktop {
         let live = self.readings();
         let key = SidebarKey::of(self, width, live, stats, &sparks);
         let mono = self.mono();
+        let ui_font = self.ui_font();
         let host = div().h_full().w(s.p(width)).flex_none();
-        if self.sidebar_view.read(cx).matches(&key, &mono) {
+        if self.sidebar_view.read(cx).matches(&key, &mono, &ui_font) {
             host.child(
                 AnyView::from(self.sidebar_view.clone())
                     .cached(StyleRefinement::default().size_full()),
@@ -902,6 +909,7 @@ impl Desktop {
             let state = SidebarState {
                 skin: s,
                 mono,
+                ui_font,
                 locale: self.prefs.locale,
                 width,
                 window_height: self.size.height,

@@ -40,6 +40,14 @@ impl Ctx<'_> {
             .unwrap_or("")
     }
 
+    /// Message Type, from the Message Header.
+    pub fn message_type(&self) -> &str {
+        self.header
+            .get(crate::fields::MESSAGE_TYPE)
+            .and_then(|m| m.value().as_str())
+            .unwrap_or("")
+    }
+
     /// Data Size, from the Extended Message Header.
     pub fn data_size(&self, field: &'static str) -> Result<usize> {
         self.ex_header

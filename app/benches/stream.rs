@@ -53,10 +53,16 @@ fn native_batches(c: &mut Criterion) {
         group.throughput(criterion::Throughput::Elements(n as u64));
         group.bench_with_input(BenchmarkId::from_parameter(n), &batch, |b, samples| {
             b.iter(|| {
-                let (tx, rx) = mpsc::sync_channel(stream::BATCH_POINTS);
+                let (tx, rx) = mpsc::sync_channel(stream::BATCH_POINTS + 1);
                 for sample in samples {
                     tx.send(Outgoing::Sample(sample.clone())).unwrap();
                 }
+                tx.send(Outgoing::End(stream::End {
+                    generation: 1,
+                    last_seq: n as u64,
+                    error: None,
+                }))
+                .unwrap();
                 drop(tx);
                 let mut delivered = 0;
                 stream::emit_loop(

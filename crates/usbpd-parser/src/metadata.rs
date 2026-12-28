@@ -7,6 +7,8 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use crate::header::Sop;
+
 /// Where a field sits, in bits, inside its parent.
 ///
 /// Bit positions follow the USB-PD spec's own numbering, so for a 32-bit object the
@@ -225,6 +227,23 @@ pub enum SupplyType {
     UnassignedApdo,
 }
 
+/// Identifies which chunked extended message a reassembly belongs to, so chunks
+/// from unrelated messages that share a block name (e.g. `Data Block`) never splice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChunkIdentity {
+    pub sop: Sop,
+    pub message_type: String,
+    pub data_size: usize,
+}
+
+/// Reassembly state attached to a chunked extended message body.
+pub(crate) struct ChunkState {
+    pub full_data: Vec<u8>,
+    pub full_num_objs: Option<f64>,
+    pub next_chunk: u64,
+    pub identity: ChunkIdentity,
+}
+
 /// Extras only a handful of node kinds carry, boxed so the common node stays small.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Extra {
@@ -238,6 +257,8 @@ struct Extra {
     full_num_objs: Option<f64>,
     /// Chunk number this reassembly is expecting next.
     next_chunk: Option<u64>,
+    /// Identity of the message being reassembled (`SOP*`, `Message Type`, `Data Size`).
+    chunk_identity: Option<ChunkIdentity>,
 }
 
 /// One parsed field: its bits, its position, its name, and its value or sub-fields.
@@ -496,22 +517,31 @@ impl Metadata {
 
     /// Attach chunk-reassembly state to a chunked extended message body.
     ///
-    /// `full_data` is `None` when this message is a *request* for a chunk and so
+    /// `state` is `None` when this message is a *request* for a chunk and so
     /// carries nothing that a later chunk could build on.
     pub(crate) fn with_chunks(
         mut self,
         full_raw: Raw,
         raw_value: Value,
-        full_data: Option<Vec<u8>>,
-        full_num_objs: Option<f64>,
-        next_chunk: Option<u64>,
+        state: Option<ChunkState>,
     ) -> Self {
         self.full_raw = Some(full_raw);
         self.raw_value = Some(raw_value);
         let extra = self.extra_mut();
-        extra.full_data = full_data;
-        extra.full_num_objs = full_num_objs;
-        extra.next_chunk = next_chunk;
+        match state {
+            Some(state) => {
+                extra.full_data = Some(state.full_data);
+                extra.full_num_objs = state.full_num_objs;
+                extra.next_chunk = Some(state.next_chunk);
+                extra.chunk_identity = Some(state.identity);
+            }
+            None => {
+                extra.full_data = None;
+                extra.full_num_objs = None;
+                extra.next_chunk = None;
+                extra.chunk_identity = None;
+            }
+        }
         self
     }
 
@@ -526,6 +556,11 @@ impl Metadata {
     /// Which chunk number this reassembly expects next, if it is one.
     pub(crate) fn chunk_next(&self) -> Option<u64> {
         self.extra.as_ref()?.next_chunk
+    }
+
+    /// Identity (`SOP*`, `Message Type`, `Data Size`) of the reassembly in flight.
+    pub(crate) fn chunk_identity(&self) -> Option<&ChunkIdentity> {
+        self.extra.as_ref()?.chunk_identity.as_ref()
     }
 
     fn extra_mut(&mut self) -> &mut Extra {

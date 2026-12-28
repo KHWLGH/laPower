@@ -70,6 +70,11 @@ pub fn decode_general_sample(data: &[u8]) -> Result<GeneralSample> {
             field: "voltage/current",
         });
     }
+    if !dp.is_finite() || !dn.is_finite() {
+        return Err(Error::InvalidMeasurement {
+            field: "data lines",
+        });
+    }
     if !ah.is_finite() || !wh.is_finite() {
         return Err(Error::InvalidMeasurement {
             field: "accumulated values",
@@ -147,6 +152,12 @@ pub mod fields {
 pub fn general_msg(data: &[u8]) -> Result<Metadata> {
     if data.len() < REPORT_LEN {
         return Err(Error::ShortReport { len: data.len() });
+    }
+    if data.len() != REPORT_LEN {
+        return Err(Error::InvalidReportLength { len: data.len() });
+    }
+    if data[0] != 0xFF {
+        return Err(Error::UnknownReport { kind: data[0] });
     }
 
     let f32_at =
@@ -376,5 +387,51 @@ mod tests {
         let msg = general_msg(&report()).unwrap();
         assert_eq!(msg.bit_loc(), usbpd_parser::BitLoc::Bits(0, 511));
         assert_eq!(msg.raw().as_str().len(), 512);
+    }
+
+    #[test]
+    fn general_msg_validates_exact_length_and_report_kind() {
+        assert!(matches!(
+            general_msg(&[0xFF; 10]),
+            Err(Error::ShortReport { len: 10 })
+        ));
+
+        let mut oversized = report().to_vec();
+        oversized.push(0);
+        assert!(matches!(
+            general_msg(&oversized),
+            Err(Error::InvalidReportLength { len: 65 })
+        ));
+
+        let mut wrong_kind = report();
+        wrong_kind[0] = 0xFE;
+        assert!(matches!(
+            general_msg(&wrong_kind),
+            Err(Error::UnknownReport { kind: 0xFE })
+        ));
+    }
+
+    #[test]
+    fn decode_general_sample_rejects_non_finite_data_lines() {
+        for (offset, bad) in [
+            (30, f32::NAN),
+            (30, f32::INFINITY),
+            (34, f32::NAN),
+            (34, f32::NEG_INFINITY),
+        ] {
+            let mut data = report();
+            data[offset..offset + 4].copy_from_slice(&bad.to_le_bytes());
+            assert!(matches!(
+                decode_general_sample(&data),
+                Err(Error::InvalidMeasurement {
+                    field: "data lines"
+                })
+            ));
+        }
+
+        // Finite out-of-range D+/D- readings stay decodable so callers can filter them.
+        let mut data = report();
+        data[30..34].copy_from_slice(&1e20f32.to_le_bytes());
+        assert!(decode_general_sample(&data).is_ok());
     }
 }

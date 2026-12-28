@@ -557,17 +557,22 @@ impl Desktop {
             }
             Some(Gesture::Start {
                 from,
-                end,
-                offset,
+                mut end,
+                mut offset,
                 active,
             }) => {
                 if !active {
                     if (x - from).abs() <= px(0.) {
                         return;
                     }
+                    let (left, right) = chart.range(&self.data);
                     chart.cursor = None;
                     chart.pointer = None;
                     chart.begin_navigation(&self.data);
+                    let (a, b) = chart.overview_range(&self.data);
+                    let from_time = a + (b - a) * fraction(from, chart.overview.get());
+                    end = right;
+                    offset = left - from_time;
                     chart.dragging = Some(Gesture::Start {
                         from,
                         end,
@@ -582,17 +587,22 @@ impl Desktop {
             }
             Some(Gesture::End {
                 from,
-                start,
-                offset,
+                mut start,
+                mut offset,
                 active,
             }) => {
                 if !active {
                     if (x - from).abs() <= px(0.) {
                         return;
                     }
+                    let (left, right) = chart.range(&self.data);
                     chart.cursor = None;
                     chart.pointer = None;
                     chart.begin_navigation(&self.data);
+                    let (a, b) = chart.overview_range(&self.data);
+                    let from_time = a + (b - a) * fraction(from, chart.overview.get());
+                    start = left;
+                    offset = right - from_time;
                     chart.dragging = Some(Gesture::End {
                         from,
                         start,
@@ -666,7 +676,7 @@ impl Desktop {
         });
     }
 
-    fn finish_gesture(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_gesture(&mut self, cx: &mut Context<Self>) {
         if let Some(gesture) = self.chart.dragging.take() {
             if !gesture.is_active() {
                 return;

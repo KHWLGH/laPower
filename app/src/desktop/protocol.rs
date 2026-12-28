@@ -180,6 +180,12 @@ impl Protocol {
         while size > HISTORY_LIMIT && self.history.len() > 1 {
             size -= self.history.pop_back().unwrap().size();
         }
+        if !self.command_filter.is_empty() {
+            let filter = self.command_filter.as_str();
+            if !self.history.iter().any(|e| e.kind == filter) {
+                self.command_filter.clear();
+            }
+        }
     }
 
     fn fixed_pdo(&self, position: u8) -> Option<&TriggerPdo> {
@@ -348,6 +354,7 @@ impl Desktop {
                         this.alert(error, cx);
                     }
                     Ok(reply) => {
+                        let stale = reply.pdm_stale();
                         let outcome = reply.outcome;
                         let completion = outcome
                             .detection
@@ -414,37 +421,46 @@ impl Desktop {
                         let reset_alert = (outcome.code.as_deref() == Some("reset_unconfirmed")
                             && outcome.detection.is_none())
                         .then(|| entry.reply.clone());
-                        let mut report_pdos = Vec::new();
-                        if let Some(report) = outcome.detection {
-                            report_pdos = report.pdos.clone();
-                            protocol.report = Some(report);
-                        } else if entry.kind == "list" {
-                            if let Some(report) = &mut protocol.report {
-                                let state = if protocol.timed_out {
-                                    "timeout"
-                                } else if protocol.cancelled {
-                                    "cancelled"
-                                } else if outcome.ok {
-                                    "partial"
-                                } else {
-                                    "failed"
-                                };
-                                report.completion = Some(state.into());
-                                report.active = None;
-                                report_pdos = report.pdos.clone();
-                            }
-                        }
-                        if !outcome.pdos.is_empty()
-                            && (entry.kind != "pd_req" || protocol.pdos.is_empty())
-                        {
-                            protocol.pdos = outcome.pdos;
-                        } else if !report_pdos.is_empty() && protocol.pdos.is_empty() {
-                            protocol.pdos = report_pdos;
-                        }
-                        protocol.pdm = outcome.pdm_open;
-                        protocol.context = outcome.context;
-                        if !protocol.pdm || entry.kind == "raw" {
+                        if stale {
+                            protocol.pdm = false;
+                            protocol.context = Default::default();
                             protocol.pdos.clear();
+                            protocol.report = None;
+                            protocol.evidence.clear();
+                            protocol.diagnostics_open = false;
+                        } else {
+                            let mut report_pdos = Vec::new();
+                            if let Some(report) = outcome.detection {
+                                report_pdos = report.pdos.clone();
+                                protocol.report = Some(report);
+                            } else if entry.kind == "list" {
+                                if let Some(report) = &mut protocol.report {
+                                    let state = if protocol.timed_out {
+                                        "timeout"
+                                    } else if protocol.cancelled {
+                                        "cancelled"
+                                    } else if outcome.ok {
+                                        "partial"
+                                    } else {
+                                        "failed"
+                                    };
+                                    report.completion = Some(state.into());
+                                    report.active = None;
+                                    report_pdos = report.pdos.clone();
+                                }
+                            }
+                            if !outcome.pdos.is_empty()
+                                && (entry.kind != "pd_req" || protocol.pdos.is_empty())
+                            {
+                                protocol.pdos = outcome.pdos;
+                            } else if !report_pdos.is_empty() && protocol.pdos.is_empty() {
+                                protocol.pdos = report_pdos;
+                            }
+                            protocol.pdm = outcome.pdm_open;
+                            protocol.context = outcome.context;
+                            if !protocol.pdm || entry.kind == "raw" {
+                                protocol.pdos.clear();
+                            }
                         }
                         if let Some(message) = reset_alert {
                             this.alert(message, cx);

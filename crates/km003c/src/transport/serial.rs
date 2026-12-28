@@ -320,12 +320,14 @@ impl ReplyLines {
 
 fn classify_command(cmd: &str) -> CmdClass {
     let c = cmd.trim().to_ascii_lowercase();
-    if c.contains("list+") || c.contains("vooc") || c.contains("mtk") {
+    if c.contains("list+") {
         CmdClass::ListPlus
     } else if c.contains("list") {
         CmdClass::List
     } else if c.starts_with("entry") {
         CmdClass::Entry
+    } else if c.contains("vooc") || c.contains("mtk") {
+        CmdClass::ListPlus
     } else if is_pd_view_command(&c) {
         CmdClass::Pd
     } else {
@@ -566,6 +568,9 @@ mod tests {
         assert_eq!(suggested_wait("entry list"), Duration::from_secs(90));
         assert_eq!(suggested_wait("entry list+"), Duration::from_secs(180));
         assert_eq!(suggested_wait("entry pd"), Duration::from_secs(12));
+        assert_eq!(suggested_wait("entry vooc"), Duration::from_secs(12));
+        assert_eq!(suggested_wait("entry svooc"), Duration::from_secs(12));
+        assert_eq!(suggested_wait("entry mtk"), Duration::from_secs(12));
         assert_eq!(suggested_wait("pd pdo"), Duration::from_secs(12));
         assert_eq!(suggested_wait("pd cmd=7"), Duration::from_secs(12));
         assert_eq!(suggested_wait("pd req=2,cur=3000"), Duration::from_secs(12));
@@ -582,6 +587,9 @@ mod tests {
         assert_eq!(suggested_idle("entry list"), Duration::from_secs(45));
         assert_eq!(suggested_idle("entry list+"), Duration::from_secs(90));
         assert_eq!(suggested_idle("entry pd"), Duration::from_secs(3));
+        assert_eq!(suggested_idle("entry vooc"), Duration::from_secs(3));
+        assert_eq!(suggested_idle("entry svooc"), Duration::from_secs(3));
+        assert_eq!(suggested_idle("entry mtk"), Duration::from_secs(3));
         assert_eq!(suggested_idle("pd pdo"), Duration::from_secs(3));
         assert_eq!(suggested_idle("qc 9V"), Duration::from_millis(1200));
     }
@@ -595,6 +603,9 @@ mod tests {
         assert!(response_complete("entry list+", "unknown command: list+"));
         assert!(response_complete("entry list+", "PD ready\nQC: FAIL\ndone"));
         assert!(response_complete("entry pd", "PD\nready"));
+        assert!(response_complete("entry vooc", "VOOC\nready"));
+        assert!(response_complete("entry svooc", "fail: not support"));
+        assert!(response_complete("entry mtk", "MTK\nready"));
         assert!(response_complete("entry qc", "fail: not support"));
     }
 
@@ -674,6 +685,9 @@ mod tests {
             ("pdm close", "ok\nrequest rejected\n", false),
             ("pd req=3,volt=21000,cur=3000", "request accepted\n", true),
             ("entry pd", "negotiating\n", false),
+            ("entry vooc", "negotiating\n", false),
+            ("entry svooc", "negotiating\n", false),
+            ("entry mtk", "negotiating\n", false),
         ] {
             let mut port = DropAfter(std::io::Cursor::new(reply.as_bytes().to_vec()));
             let result = read_reply(

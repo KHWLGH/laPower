@@ -42,9 +42,28 @@ pub(super) fn drain_capture(
     feed: &Feed,
     prefs: &Preferences,
 ) -> Result<Shutdown, String> {
-    let end = stream_commands::drain(generation, state).map_err(|e| prefs.error(&e))?;
+    let end = match stream_commands::drain(generation, state) {
+        Ok(end) => end,
+        Err(e) => {
+            if let Some(g) = generation {
+                let _ = stream_commands::abandon(g, state);
+            } else {
+                let _ = stream_commands::abandon_panicked(state);
+            }
+            if e.detail.as_deref() == Some("device worker panicked") {
+                return Err(prefs
+                    .t("deviceCaptureStopped")
+                    .replace("{detail}", "device worker panicked"));
+            }
+            return Err(prefs.error(&e));
+        }
+    };
     if let Some(end) = &end {
-        let capture = feed.capture.lock().unwrap();
+        let capture = feed.capture.lock().map_err(|_| {
+            prefs
+                .t("deviceCaptureStopped")
+                .replace("{detail}", "capture lock poisoned")
+        })?;
         let complete = capture.generation == end.generation
             && capture.ended
             && !capture.failed

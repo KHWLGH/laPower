@@ -470,3 +470,32 @@ fn parse_spr_epr_avs_words_and_at_watts() {
     assert_eq!(epr[0].cur_ma, Some(5000));
     assert_eq!(epr[0].volt_max_mv, 48_000);
 }
+
+#[test]
+fn parse_pdos_handles_multibyte_prefixes_and_hyphenated_labels() {
+    let fullwidth = parse_pdos("PDO1：5V 3A");
+    assert_eq!(fullwidth.len(), 1);
+    assert_eq!(fullwidth[0].position, 1);
+    assert_eq!(fullwidth[0].kind, "fixed");
+    assert_eq!(fullwidth[0].volt_max_mv, 5000);
+    assert_eq!(fullwidth[0].cur_ma, Some(3000));
+
+    let cjk = parse_pdos("输出5V 3A");
+    assert_eq!(cjk.len(), 1);
+    assert_eq!(cjk[0].kind, "fixed");
+    assert_eq!(cjk[0].volt_max_mv, 5000);
+    assert_eq!(cjk[0].cur_ma, Some(3000));
+
+    let fullwidth_range = parse_pdos("PDO1：5-9V 3A");
+    assert_eq!(fullwidth_range.len(), 1);
+    assert_eq!(fullwidth_range[0].kind, "pps");
+    assert_eq!(fullwidth_range[0].volt_min_mv, 5000);
+    assert_eq!(fullwidth_range[0].volt_max_mv, 9000);
+
+    let hyphenated = parse_pdos("USB-C 5-9V 3A");
+    assert_eq!(hyphenated.len(), 1);
+    assert_eq!(hyphenated[0].kind, "pps");
+    assert_eq!(hyphenated[0].volt_min_mv, 5000);
+    assert_eq!(hyphenated[0].volt_max_mv, 9000);
+    assert_eq!(hyphenated[0].cur_ma, Some(3000));
+}

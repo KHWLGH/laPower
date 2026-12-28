@@ -526,6 +526,7 @@
   "videoSpaceInsufficient": "Not enough free space for the report export.",
   "videoStart": "Generate video",
   "videoTargetBitrate": "Target {mbps} Mbps · File size varies with content",
+  "videoTempTargetInvalid": "The report export destination is invalid or not writable.",
   "videoTheme": "Theme",
   "voltage": "Voltage",
   "voltageBelow": "Voltage <",

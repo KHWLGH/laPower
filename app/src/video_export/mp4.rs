@@ -481,25 +481,51 @@ pub(super) fn avcc_from_parameter_sets(sps: &[u8], pps: &[u8]) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// Remove H.265 emulation-prevention bytes (`0x00 0x00 0x03`) from an EBSP NAL payload.
+#[allow(dead_code)]
+fn ebsp_to_rbsp(ebsp: &[u8]) -> Vec<u8> {
+    let mut rbsp = Vec::with_capacity(ebsp.len());
+    let mut zeros = 0u8;
+    for &byte in ebsp {
+        if zeros == 2 && byte == 0x03 {
+            zeros = 0;
+            continue;
+        }
+        rbsp.push(byte);
+        if byte == 0x00 {
+            zeros = (zeros + 1).min(2);
+        } else {
+            zeros = 0;
+        }
+    }
+    rbsp
+}
+
 /// Build the hvcC payload from the HEVC video, sequence and picture parameter sets.
 ///
-/// No shipped encoder produces HEVC yet (Windows uses Media Foundation, which writes its own
-/// container), but the portable muxer already accepts the configuration a future adapter needs.
+/// Used by macOS VideoToolbox H.265 exports (Windows Media Foundation writes its own container).
 #[allow(dead_code)]
 pub(super) fn hvcc_from_parameter_sets(
     vps: &[u8],
     sps: &[u8],
     pps: &[u8],
 ) -> Result<Vec<u8>, String> {
-    if vps.len() < 16 || sps.len() < 16 || pps.is_empty() {
+    if vps.len() < 16 || sps.len() < 15 || pps.is_empty() {
+        return Err("the encoder produced incomplete HEVC parameter sets".into());
+    }
+    // Skip the 2-byte HEVC NAL header and strip EBSP emulation-prevention bytes to obtain
+    // `seq_parameter_set_rbsp`: byte 0 holds `sps_vps_id / sps_max_sub_layers_minus1 /
+    // sps_temporal_id_nesting_flag`, followed by 12 bytes of `profile_tier_level`.
+    let rbsp = ebsp_to_rbsp(&sps[2..]);
+    if rbsp.len() < 13 {
         return Err("the encoder produced incomplete HEVC parameter sets".into());
     }
     let mut out = Vec::new();
     out.push(1); // configuration version
-    out.push(sps[1]); // profile space, tier, profile idc
-    out.extend(&sps[2..6]); // profile compatibility flags
-    out.extend(&sps[6..12]); // constraint indicator flags
-    out.push(sps[12]); // level
+    out.push(rbsp[1]); // profile space, tier, profile idc
+    out.extend(&rbsp[2..6]); // profile compatibility flags
+    out.extend(&rbsp[6..12]); // constraint indicator flags
+    out.push(rbsp[12]); // level
     out.extend(0xf000u16.to_be_bytes()); // minimum spatial segmentation
     out.push(0xfcu8); // parallelism type
     out.push(0xfdu8); // chroma format 4:2:0
@@ -655,5 +681,49 @@ mod tests {
         assert_eq!(u32::from_be_bytes(stts[4..8].try_into().unwrap()), 2);
         assert_eq!(&stts[8..16], &[0, 0, 0, 2, 0, 0, 0, 1]);
         assert_eq!(&stts[16..24], &[0, 0, 0, 1, 0, 0, 0, 2]);
+    }
+
+    #[test]
+    fn hvcc_parses_deemulated_hevc_sps_profile_tier_level() {
+        let vps = [
+            0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00,
+            0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0x95, 0x98, 0x09,
+        ];
+        // Realistic Main profile, Level 4.0 (0x78) SPS with EBSP 0x00 0x00 0x03 bytes inside
+        // both general_profile_compatibility_flags and general_constraint_indicator_flags.
+        let sps = [
+            0x42, 0x01, // 2-byte HEVC NAL header (SPS, type 33)
+            0x01, // sps_vps_id / max_sub_layers_minus1 / temporal_id_nesting_flag
+            0x01, // general_profile_space=0, tier=0, profile_idc=1 (Main)
+            0x60, 0x00, 0x00, 0x03, 0x00, // compatibility flags 0x60000000 (EBSP)
+            0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, // constraint flags 0x900000000000
+            0x78, // general_level_idc = 120 (Level 4.0)
+            0xa0, 0x03, 0xc0, 0x80,
+        ];
+        let pps = [0x44, 0x01, 0xc1, 0x72, 0xb4, 0x62, 0x40];
+
+        let hvcc = hvcc_from_parameter_sets(&vps, &sps, &pps).unwrap();
+        assert_eq!(hvcc[0], 1);
+        assert_eq!(hvcc[1], 0x01);
+        assert_eq!(&hvcc[2..6], &[0x60, 0x00, 0x00, 0x00]);
+        assert_eq!(&hvcc[6..12], &[0x90, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(hvcc[12], 0x78);
+        // The stored parameter set arrays must retain the original raw EBSP NAL units.
+        let sps_array_start = 23 + (5 + vps.len());
+        assert_eq!(hvcc[sps_array_start], 0x80 | 33);
+        let stored_len =
+            u16::from_be_bytes([hvcc[sps_array_start + 3], hvcc[sps_array_start + 4]]) as usize;
+        assert_eq!(stored_len, sps.len());
+        assert_eq!(
+            &hvcc[sps_array_start + 5..sps_array_start + 5 + stored_len],
+            &sps
+        );
+
+        // An SPS that shrinks below 13 RBSP bytes after EBSP de-emulation must be rejected.
+        let short_after_deemulation = [
+            0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00,
+            0x00, 0x03,
+        ];
+        assert!(hvcc_from_parameter_sets(&vps, &short_after_deemulation, &pps).is_err());
     }
 }

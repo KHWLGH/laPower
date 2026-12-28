@@ -452,7 +452,7 @@ impl Desktop {
                 match key {
                     "pdFilter" => this.filter_pd(text, cx),
                     "fontSearch" => this.filter_fonts(cx),
-                    "historySearch" | "position" | "number" => cx.notify(),
+                    "historySearch" | "position" | "voltage" | "number" => cx.notify(),
                     "condition" | "duration" => this.sync_auto_pause_field(key, &text, cx),
                     "tempIp" | "tempPort" => this.sync_temp_field(key, &text, cx),
                     _ => {}

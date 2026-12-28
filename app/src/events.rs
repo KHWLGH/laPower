@@ -102,6 +102,11 @@ impl Capture {
     }
 
     pub fn begin(&mut self) -> u64 {
+        const MAX_SEGMENT: u64 = (1_u64 << 53) - 1;
+        // Leave headroom below 2^53 so importing a CSV with a near-limit segment ID
+        // cannot push `next_id` onto the wrap boundary and break monotonic segment
+        // checks in the reader on subsequent pause/resume.
+        const IMPORT_FOLLOW_CAP: u64 = 1_u64 << 52;
         let previous = self
             .data
             .len()
@@ -109,12 +114,12 @@ impl Capture {
             .map_or(0., |i| self.data.at(i).segment);
         // IDs in older CSV files may be any f64. Never let one round the
         // next live segment back to the same value and bridge a pause.
-        if (0.0..(1_u64 << 53) as f64 - 1.).contains(&previous) {
+        if (0.0..IMPORT_FOLLOW_CAP as f64).contains(&previous) {
             self.next_id = self.next_id.max(previous as u64);
         }
-        self.next_id = self.next_id % ((1_u64 << 53) - 1) + 1;
+        self.next_id = self.next_id % MAX_SEGMENT + 1;
         if self.next_id as f64 == previous {
-            self.next_id = 1;
+            self.next_id = self.next_id % MAX_SEGMENT + 1;
         }
         self.segment = Some(Segment {
             id: self.next_id,
@@ -289,6 +294,17 @@ impl Feed {
         Ok(())
     }
 
+    pub fn fail(&self, generation: u64) {
+        if let Ok(mut state) = self.capture.lock() {
+            if state.generation == generation {
+                state.failed = true;
+                state.pause();
+                state.live = None;
+            }
+        }
+        self.progress.notify_all();
+    }
+
     pub fn temperature(&self, reading: Option<f32>) {
         if let Ok(mut capture) = self.capture.lock() {
             capture.external = reading.map(f64::from);
@@ -318,11 +334,16 @@ impl Feed {
         consumed: &AtomicU64,
     ) -> Result<(), String> {
         let mut state = self.capture.lock().map_err(|_| "capture lock poisoned")?;
+        let before_seq = state.seq;
         for sample in samples {
             match state.append(sample) {
                 Ok(Some(notice)) => self.send(notice),
                 Ok(None) => {}
                 Err(error) => {
+                    if state.seq > before_seq {
+                        consumed.store(state.seq, Ordering::Release);
+                        self.changed();
+                    }
                     state.failed = true;
                     self.progress.notify_all();
                     return Err(error);
@@ -561,5 +582,58 @@ mod tests {
             assert_eq!(ack.load(Ordering::Acquire), 1);
             assert_eq!(feed.capture.lock().unwrap().data.len(), 1);
         }
+    }
+
+    #[test]
+    fn partial_batch_failure_publishes_committed_prefix_and_dirty_flag() {
+        let (tx, rx) = async_channel::unbounded();
+        let feed = Feed::new(tx);
+        feed.open(1).unwrap();
+        feed.capture.lock().unwrap().begin();
+        let ack = AtomicU64::new(0);
+        let mut s1 = sample_at(10_000, 1.0);
+        s1.seq = 1;
+        let mut s2 = sample_at(20_000, 1.5);
+        s2.seq = 2;
+        let mut gap = sample_at(30_000, 2.0);
+        gap.seq = 4;
+        assert!(feed.consume(&[s1, s2, gap], &[], None, &ack).is_err());
+        assert_eq!(ack.load(Ordering::Acquire), 2);
+        assert!(feed.dirty.load(Ordering::Acquire));
+        assert!(matches!(rx.try_recv(), Ok(Notice::Refresh)));
+        let capture = feed.capture.lock().unwrap();
+        assert!(capture.failed);
+        assert_eq!(capture.seq, 2);
+        assert_eq!(capture.data.len(), 2);
+    }
+
+    #[test]
+    fn segment_begin_avoids_one_collision_and_near_limit_csv_wraparound() {
+        let mut capture = Capture::default();
+        let mut point = Point {
+            x: 0.0,
+            wall_ms: 1_000.0,
+            values: [5.0, 1.0, 5.0, f64::NAN, f64::NAN, f64::NAN, 0.0, 0.0],
+            interval_ms: 10.0,
+            segment: 1.0,
+            magnitude: f64::NAN,
+        };
+        capture.data.push(point);
+        capture.next_id = (1_u64 << 53) - 1;
+        let wrapped = capture.begin();
+        assert_ne!(wrapped as f64, 1.0, "must not collide with previous == 1.0");
+        assert_eq!(wrapped, 2);
+
+        let mut near_limit = Capture::default();
+        point.segment = ((1_u64 << 53) - 2) as f64;
+        near_limit.data.push(point);
+        let first = near_limit.begin();
+        assert_ne!(first as f64, point.segment);
+        near_limit.pause();
+        let second = near_limit.begin();
+        assert!(
+            second > first,
+            "resume after near-limit CSV import must keep strictly increasing segment IDs"
+        );
     }
 }

@@ -216,6 +216,8 @@ impl Desktop {
     }
 
     pub(super) fn close_popups(&mut self, cx: &mut Context<Self>) {
+        self.finish_gesture(cx);
+        self.pd.resize_start = None;
         self.finish_slider(cx);
         if self.scroll_drag.take().is_some() {
             cx.notify();

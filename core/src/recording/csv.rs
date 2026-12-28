@@ -308,7 +308,29 @@ fn estimate_interval(data: &Recording) -> f64 {
     steps[(steps.len() - 1) / 2].clamp(1., 60000.)
 }
 
-fn normalize(mut data: Recording, ordered: bool, declared: Option<f64>, start: f64) -> Recording {
+fn derive_start(data: &Recording) -> Option<f64> {
+    if data.start_ms.is_finite() {
+        return Some(data.start_ms);
+    }
+    for i in 0..data.len() {
+        let p = data.at(i);
+        if p.wall_ms.is_finite() {
+            let derived = p.wall_ms - p.x * 1000.;
+            if derived.is_finite() {
+                return Some(derived);
+            }
+        }
+    }
+    None
+}
+
+fn normalize(
+    mut data: Recording,
+    ordered: bool,
+    declared: Option<f64>,
+    start: Option<f64>,
+    fallback: f64,
+) -> Recording {
     if !ordered {
         let mut indices: Vec<_> = (0..data.len()).collect();
         indices.sort_by(|a, b| data.x(*a).partial_cmp(&data.x(*b)).unwrap());
@@ -323,6 +345,7 @@ fn normalize(mut data: Recording, ordered: bool, declared: Option<f64>, start: f
         sorted.source = data.source;
         data = sorted;
     }
+    let start = start.or_else(|| derive_start(&data)).unwrap_or(fallback);
     let interval = declared.unwrap_or_else(|| estimate_interval(&data));
     let mut recalc = false;
     for page in Arc::make_mut(&mut data.blocks) {
@@ -500,12 +523,7 @@ pub fn read(mut reader: impl BufRead, signed: bool) -> Result<Recording, AppErro
             },
         ));
     }
-    Ok(normalize(
-        data,
-        ordered,
-        declared,
-        start.unwrap_or(fallback),
-    ))
+    Ok(normalize(data, ordered, declared, start, fallback))
 }
 
 #[derive(Clone, Copy)]
@@ -791,5 +809,38 @@ mod tests {
         );
         rows.extend(std::iter::repeat_n(b'0', MAX_LINE as usize));
         assert_eq!(read(&rows[..], false).err().unwrap().code, "csvLineTooLong");
+    }
+
+    #[test]
+    fn import_without_datetime_header_preserves_row_derived_start_ms() {
+        let csv = concat!(
+            "Timestamp(ms),RelativeTime(s),Voltage(V),Current(A),Power(W),\n",
+            "1700000001000,1.0,5,1,5,\n",
+            ",2.0,5,1,5,\n",
+        );
+        let data = decode(csv.as_bytes(), false);
+        assert_eq!(data.start_ms, 1_700_000_000_000.);
+        assert_eq!(data.at(0).wall_ms, 1_700_000_001_000.);
+        assert_eq!(data.at(1).wall_ms, 1_700_000_002_000.);
+
+        // When row 0 has no wall timestamp, fall back to a later finite row before Utc::now().
+        let missing_first = concat!(
+            "Timestamp(ms),RelativeTime(s),Voltage(V),Current(A),Power(W),\n",
+            ",0.0,5,1,5,\n",
+            "1700000005000,5.0,5,1,5,\n",
+        );
+        let data = decode(missing_first.as_bytes(), false);
+        assert_eq!(data.start_ms, 1_700_000_000_000.);
+        assert_eq!(data.at(0).wall_ms, 1_700_000_000_000.);
+        assert_eq!(data.at(1).wall_ms, 1_700_000_005_000.);
+
+        // Without header or row timestamps, start_ms falls back to a finite wall time.
+        let no_clock = concat!(
+            "RelativeTime(s),Voltage(V),Current(A),Power(W),\n",
+            "0.0,5,1,5,\n",
+        );
+        let data = decode(no_clock.as_bytes(), false);
+        assert!(data.start_ms.is_finite());
+        assert_eq!(data.at(0).wall_ms, data.start_ms);
     }
 }

@@ -5,7 +5,7 @@
 //! Vendor Defined Objects — the VDM header and the VDOs a Discover Identity
 //! response carries.
 
-use crate::bits::{flag, num, sl};
+use crate::bits::{flag, num, require_object, sl};
 use crate::error::Result;
 use crate::header::Sop;
 use crate::metadata::{Metadata, Value};
@@ -55,13 +55,32 @@ fn plug_to(bits: &str) -> &'static str {
 pub(crate) fn vdm_header(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "VDM Header";
 
+    require_object(raw, F)?;
+
     let fields = if flag(sl(raw, 16, 17), F)? {
-        // Spec bits 14..13 only. Matching four bits used to label real 2.1 (`10xx`) Reserved.
-        let version = match sl(raw, 17, 19) {
-            "00" => "Version 1.0",
-            "01" => "Version 2.0",
-            "10" => "Version 2.1",
+        // USB-PD 3.1/3.2 Table 6-29: B14..13 is Major (00b=1.0, 01b=2.x, 10b/11b=Reserved)
+        // and B12..11 is Minor (00b=.0, 01b=.1 when Major=01b; Reserved for Major=00b).
+        let major = sl(raw, 17, 19);
+        let minor = sl(raw, 19, 21);
+        let version = match (major, minor) {
+            ("00", "00") => "Version 1.0",
+            ("01", "00") => "Version 2.0",
+            ("01", "01") => "Version 2.1",
             _ => "Reserved",
+        };
+        let minor_field = if major == "01" {
+            Metadata::new(
+                minor,
+                (12, 11),
+                "Structured VDM Version (Minor)",
+                match minor {
+                    "00" => "0",
+                    "01" => "1",
+                    _ => "Reserved",
+                },
+            )
+        } else {
+            Metadata::reserved(minor, (12, 11))
         };
         let command_type = match sl(raw, 24, 26) {
             "00" => "REQ",
@@ -90,8 +109,8 @@ pub(crate) fn vdm_header(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
                 format!("0x{:04X}", num(sl(raw, 0, 16), F)?),
             ),
             Metadata::new(sl(raw, 16, 17), (15, 15), "VDM Type", "Structured"),
-            Metadata::new(sl(raw, 17, 19), (14, 13), "Structured VDM Version", version),
-            Metadata::reserved(sl(raw, 19, 21), (12, 11)),
+            Metadata::new(major, (14, 13), "Structured VDM Version", version),
+            minor_field,
             Metadata::new(
                 sl(raw, 21, 24),
                 (10, 8),
@@ -128,6 +147,8 @@ pub(crate) fn vdm_header(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
 /// Decode the ID Header VDO. Which product-type tables apply depends on `sop`.
 pub(crate) fn id_header_vdo(raw: &str, bit_loc: (u32, u32), sop: Sop) -> Result<Metadata> {
     const F: &str = "ID Header VDO";
+
+    require_object(raw, F)?;
 
     let mut fields = vec![
         Metadata::new(sl(raw, 0, 1), (31, 31), "USB Host", flag(sl(raw, 0, 1), F)?),
@@ -218,6 +239,8 @@ pub(crate) fn id_header_vdo(raw: &str, bit_loc: (u32, u32), sop: Sop) -> Result<
 
 pub(crate) fn ufp_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "UFP VDO";
+
+    require_object(raw, F)?;
 
     let version = match sl(raw, 0, 3) {
         "000" => "Version 1.0",
@@ -332,6 +355,8 @@ pub(crate) fn ufp_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
 pub(crate) fn dfp_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "DFP VDO";
 
+    require_object(raw, F)?;
+
     let version = match sl(raw, 0, 3) {
         "000" => "Version 1.0",
         "001" => "Version 1.1",
@@ -386,6 +411,8 @@ pub(crate) fn dfp_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
 
 pub(crate) fn passive_cable_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "Passive Cable VDO";
+
+    require_object(raw, F)?;
 
     let latency = match sl(raw, 15, 19) {
         "0001" => "<10ns (~1m)",
@@ -482,6 +509,8 @@ pub(crate) fn passive_cable_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metada
 
 pub(crate) fn active_cable_vdo1(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "Active Cable VDO 1";
+
+    require_object(raw, F)?;
 
     let latency = match sl(raw, 15, 19) {
         "0001" => "<10ns (~1m)",
@@ -607,6 +636,8 @@ pub(crate) fn active_cable_vdo1(raw: &str, bit_loc: (u32, u32)) -> Result<Metada
 pub(crate) fn active_cable_vdo2(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "Active Cable VDO 2";
 
+    require_object(raw, F)?;
+
     let u3_cld_power = match sl(raw, 17, 20) {
         "000" => ">10mW",
         "001" => "5-10mW",
@@ -731,6 +762,8 @@ pub(crate) fn active_cable_vdo2(raw: &str, bit_loc: (u32, u32)) -> Result<Metada
 pub(crate) fn vpd_vdo(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "VPD VDO";
 
+    require_object(raw, F)?;
+
     let charge_through = flag(sl(raw, 31, 32), F)?;
 
     let mut fields = vec![
@@ -838,14 +871,36 @@ mod tests {
     }
 
     #[test]
-    fn structured_vdm_version_2_1_is_bits_14_13() {
-        // SVID 0xFF00, structured, version 2.1 (bits 14..13 = 10), REQ, Discover Identity.
-        let raw = bits(&[0x01, 0xC0, 0x00, 0xFF], Order::Little);
-        let h = vdm_header(&raw, (0, 31)).unwrap();
-        assert_eq!(
-            h.get("Structured VDM Version").unwrap().value().as_str(),
-            Some("Version 2.1")
-        );
+    fn structured_vdm_version_decodes_major_and_minor() {
+        for (bytes, expected) in [
+            ([0x01, 0x80, 0x00, 0xFF], "Version 1.0"), // B14..11 = 0000b
+            ([0x01, 0xA0, 0x00, 0xFF], "Version 2.0"), // B14..11 = 0100b
+            ([0x01, 0xA8, 0x00, 0xFF], "Version 2.1"), // B14..11 = 0101b
+            ([0x01, 0xB0, 0x00, 0xFF], "Reserved"),    // B14..11 = 0110b
+            ([0x01, 0xC0, 0x00, 0xFF], "Reserved"),    // B14..11 = 1000b
+            ([0x01, 0x88, 0x00, 0xFF], "Reserved"),    // B14..11 = 0001b
+        ] {
+            let raw = bits(&bytes, Order::Little);
+            let h = vdm_header(&raw, (0, 31)).unwrap();
+            assert_eq!(
+                h.get("Structured VDM Version").unwrap().value().as_str(),
+                Some(expected),
+                "{bytes:02X?}"
+            );
+        }
+    }
+
+    #[test]
+    fn truncated_vdos_return_truncated_error() {
+        let short = bits(&[0x01, 0x80], Order::Little);
+        assert!(vdm_header(&short, (0, 31)).is_err());
+        assert!(id_header_vdo(&short, (0, 31), Sop::Sop).is_err());
+        assert!(ufp_vdo(&short, (0, 31)).is_err());
+        assert!(dfp_vdo(&short, (0, 31)).is_err());
+        assert!(passive_cable_vdo(&short, (0, 31)).is_err());
+        assert!(active_cable_vdo1(&short, (0, 31)).is_err());
+        assert!(active_cable_vdo2(&short, (0, 31)).is_err());
+        assert!(vpd_vdo(&short, (0, 31)).is_err());
     }
 
     #[test]

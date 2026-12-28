@@ -31,6 +31,7 @@ impl Desktop {
         }
         let text = self.history_text();
         self.files.busy = true;
+        cx.notify();
         let picker = rfd::AsyncFileDialog::new()
             .set_file_name(files::filename("txt"))
             .add_filter(self.t("textFile"), &["txt"]);
@@ -40,6 +41,7 @@ impl Desktop {
                 let Some(file) = selected else {
                     this.files.busy = false;
                     this.run_pending(cx);
+                    cx.notify();
                     return;
                 };
                 let path = file.path().to_owned();

@@ -114,6 +114,10 @@ impl H264 {
     }
 }
 
+fn is_keyframe(frame_type: FrameType) -> bool {
+    matches!(frame_type, FrameType::I | FrameType::IDR)
+}
+
 impl Backend for H264 {
     fn name(&self) -> &'static str {
         "software"
@@ -139,7 +143,7 @@ impl Backend for H264 {
             .encoder
             .encode_at(&yuv, self.timestamp(index))
             .map_err(|error| format!("the built-in H.264 encoder failed: {error}"))?;
-        let keyframe = packet.frame_type() == FrameType::I;
+        let keyframe = is_keyframe(packet.frame_type());
         let annexb = packet.to_vec();
         let nals = mp4::annexb_nals(&annexb);
         if self.config.is_none() {
@@ -237,5 +241,13 @@ mod tests {
             "white luma must clamp to the limited range"
         );
         assert_eq!(i420_out[16 * 16], 128, "neutral chroma stays neutral");
+    }
+
+    #[test]
+    fn idr_and_i_frames_are_marked_as_keyframes() {
+        assert!(is_keyframe(FrameType::IDR));
+        assert!(is_keyframe(FrameType::I));
+        assert!(!is_keyframe(FrameType::P));
+        assert!(!is_keyframe(FrameType::Skip));
     }
 }

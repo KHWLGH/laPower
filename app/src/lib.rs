@@ -135,6 +135,7 @@ pub(crate) struct BackgroundTask {
     /// Producer precedes emitter; commands joining these always run off the UI thread.
     pub(crate) joins: Vec<JoinHandle<()>>,
     pub(crate) session: Option<DeviceSession>,
+    pub(crate) panicked: bool,
 }
 
 impl BackgroundTask {
@@ -474,6 +475,12 @@ mod tests {
         }
         selection.select().expect("final select");
         selection.finish(&tx).expect("finish drains to consumer");
+        tx.send(stream::Outgoing::End(stream::End {
+            generation: 1,
+            last_seq: selection.seq,
+            error: None,
+        }))
+        .expect("emitter attached for end");
         drop(tx);
         let points = consumer.join().unwrap();
         let secs = started.elapsed().as_secs_f64();
@@ -565,6 +572,7 @@ mod tests {
                 consumed,
                 end,
             }),
+            panicked: false,
         };
         let receipt = drain_device_task(&mut task).unwrap().unwrap();
         assert!(!task.running.load(Ordering::Acquire));
@@ -610,6 +618,7 @@ mod tests {
                 consumed: Arc::clone(&consumed),
                 end: Arc::clone(&end),
             }),
+            panicked: false,
         };
 
         assert!(
@@ -643,6 +652,166 @@ mod tests {
             task.session.is_some(),
             "the helper validates; only the command retires the slot"
         );
+    }
+
+    #[test]
+    fn worker_panic_persists_across_drains_and_allows_explicit_abandon_without_forging_ack() {
+        let state = AppState::default();
+        let (controls, _control_rx) = mpsc::sync_channel(1);
+        let consumed = Arc::new(AtomicU64::new(2));
+        let end = Arc::new(Mutex::new(None));
+        let panicking_reader = thread::spawn(|| {
+            panic!("simulated reader panic");
+        });
+        let clean_emitter = thread::spawn(|| {});
+        state.device_task.lock().unwrap().replace(BackgroundTask {
+            running: Arc::new(AtomicBool::new(true)),
+            joins: vec![panicking_reader, clean_emitter],
+            session: Some(DeviceSession {
+                generation: 9,
+                controls,
+                produced: Arc::new(AtomicU64::new(5)),
+                consumed: Arc::clone(&consumed),
+                end: Arc::clone(&end),
+            }),
+            panicked: false,
+        });
+
+        // First drain joins all workers and reports the panic.
+        assert!(drain(Some(9), &state).is_err());
+        // Second drain must NOT forget the panic now that `task.joins` is empty.
+        assert!(drain(Some(9), &state).is_err());
+        // Reconnect and normal shutdown stay blocked until the panicked session is retired.
+        assert!(claim_device_slot(&state).is_err());
+        assert!(finish_shutdown(Some(9), Some(2), &state).is_err());
+        // A stale generation cannot retire the panicked session.
+        assert!(abandon(8, &state).is_err());
+
+        // Explicit retirement succeeds without a receipt and without forging `consumed`.
+        assert!(abandon(9, &state).unwrap().is_none());
+        assert_eq!(consumed.load(Ordering::Acquire), 2);
+        // After retirement, reconnect and shutdown are unblocked.
+        assert!(claim_device_slot(&state).is_ok());
+        assert!(finish_shutdown(None, None, &state).is_ok());
+    }
+
+    #[test]
+    fn trigger_worker_panic_after_clean_end_still_persists_and_retires_via_abandon_panicked() {
+        let state = AppState::default();
+        let (controls, _control_rx) = mpsc::sync_channel(1);
+        let end = Arc::new(Mutex::new(Some(stream::End {
+            generation: 11,
+            last_seq: 4,
+            error: None,
+        })));
+        let panicking_trigger = thread::spawn(|| {
+            panic!("simulated trigger panic");
+        });
+        state.device_task.lock().unwrap().replace(BackgroundTask {
+            running: Arc::new(AtomicBool::new(true)),
+            joins: vec![panicking_trigger],
+            session: Some(DeviceSession {
+                generation: 11,
+                controls,
+                produced: Arc::new(AtomicU64::new(4)),
+                consumed: Arc::new(AtomicU64::new(4)),
+                end,
+            }),
+            panicked: false,
+        });
+
+        // Panic must remain sticky even though `session.end` is complete and `joins` drained.
+        assert!(drain(Some(11), &state).is_err());
+        assert!(drain(Some(11), &state).is_err());
+        assert!(finish_shutdown(Some(11), Some(4), &state).is_err());
+        assert!(abandon_panicked(&state).is_ok());
+        assert!(finish_shutdown(None, None, &state).is_ok());
+    }
+
+    #[test]
+    fn reader_panic_surfaces_stream_error_and_preserves_in_flight_samples() {
+        use crate::acquire::{Arrival, Payload, Source, Stop};
+        struct PanicAfterOne(bool);
+        impl Source for PanicAfterOne {
+            fn read(&mut self, _rate_ms: u64, out: &mut Vec<Arrival>) -> Result<(), Stop> {
+                if !self.0 {
+                    self.0 = true;
+                    out.push(Arrival {
+                        received_us: 10_000,
+                        payload: Payload::Sample(parse_device_data(&valid_frame()).unwrap()),
+                    });
+                    return Ok(());
+                }
+                panic!("simulated reader crash");
+            }
+        }
+        let state = AppState::default();
+        state.sample_rate.store(10, Ordering::Release);
+        let (tx, rx) = async_channel::unbounded();
+        let feed = Arc::new(crate::events::Feed::new(tx));
+        let open = {
+            let mut slot = state.device_task.lock().unwrap();
+            launch_stream(
+                &state,
+                Arc::clone(&feed),
+                &mut slot,
+                device_info("panic-dev", 1, 0xFF00),
+                |_| (PanicAfterOne(false), Vec::new()),
+            )
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut saw_error = false;
+        while Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(crate::events::Notice::StreamError { generation, .. })
+                    if generation == open.generation =>
+                {
+                    saw_error = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(async_channel::TryRecvError::Empty) => thread::sleep(Duration::from_millis(5)),
+                Err(async_channel::TryRecvError::Closed) => break,
+            }
+        }
+        assert!(saw_error, "reader panic must emit Notice::StreamError");
+        assert!(drain(Some(open.generation), &state).is_err());
+        // Already-queued sample survived into capture before the panic stopped the stream.
+        assert_eq!(feed.capture.lock().unwrap().seq, 1);
+        assert!(abandon(open.generation, &state).unwrap().is_none());
+        assert!(finish_shutdown(None, None, &state).is_ok());
+    }
+
+    #[test]
+    fn stale_generation_set_rate_does_not_overwrite_active_sample_rate() {
+        let state = AppState::default();
+        state.sample_rate.store(10, Ordering::Release);
+        let (controls, _control_rx) = mpsc::sync_channel(4);
+        state.device_task.lock().unwrap().replace(BackgroundTask {
+            running: Arc::new(AtomicBool::new(true)),
+            joins: Vec::new(),
+            session: Some(DeviceSession {
+                generation: 2,
+                controls,
+                produced: Arc::new(AtomicU64::new(0)),
+                consumed: Arc::new(AtomicU64::new(0)),
+                end: Arc::new(Mutex::new(None)),
+            }),
+            panicked: false,
+        });
+
+        assert!(set_rate(250, Some(1), &state).is_err());
+        assert_eq!(
+            state.sample_rate.load(Ordering::Acquire),
+            10,
+            "stale generation must not mutate active sample_rate"
+        );
+        // When disconnected, `None` generation updates the saved default rate.
+        state.device_task.lock().unwrap().take();
+        assert!(set_rate(250, Some(1), &state).is_err());
+        assert_eq!(state.sample_rate.load(Ordering::Acquire), 10);
+        assert!(set_rate(250, None, &state).unwrap().is_none());
+        assert_eq!(state.sample_rate.load(Ordering::Acquire), 250);
     }
 
     #[test]

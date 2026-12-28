@@ -290,13 +290,18 @@ pub fn emit_loop(
             || end.is_some()
             || disconnected
         {
-            emit(&samples, &pds, end.as_ref())?;
+            if !samples.is_empty() || !pds.is_empty() || end.is_some() {
+                emit(&samples, &pds, end.as_ref())?;
+            }
             samples.clear();
             pds.clear();
             deadline = None;
         }
-        if end.is_some() || disconnected {
+        if end.is_some() {
             return Ok(());
+        }
+        if disconnected {
+            return Err("stream producer disconnected without end receipt".into());
         }
     }
 }
@@ -447,6 +452,32 @@ mod tests {
         assert_eq!(points, [first, window, next]);
         assert_eq!(after_seq, 2);
         assert_eq!(produced.load(Ordering::Acquire), 3);
+    }
+
+    #[test]
+    fn producer_disconnect_without_end_flushes_pending_samples_and_returns_error() {
+        let (tx, rx) = mpsc::sync_channel(4);
+        let mut s1 = sample(10_000, 1.0);
+        s1.seq = 1;
+        let mut s2 = sample(20_000, 2.0);
+        s2.seq = 2;
+        tx.send(Outgoing::Sample(s1.clone())).unwrap();
+        tx.send(Outgoing::Sample(s2.clone())).unwrap();
+        drop(tx);
+
+        let mut delivered = Vec::new();
+        let error = emit_loop(
+            rx,
+            || Duration::from_millis(BATCH_MS_CAP),
+            |samples, _, end| {
+                assert!(end.is_none());
+                delivered.extend_from_slice(samples);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(delivered, [s1, s2]);
+        assert!(error.contains("end receipt"), "{error}");
     }
 
     #[test]
@@ -751,7 +782,13 @@ mod tests {
         // Seal the final window, then block until everything is emitted.
         q.select().expect("final select");
         q.finish(&tx).expect("finish drains to the consumer");
-        drop(tx); // close so emit_loop returns after flushing the last partial batch
+        tx.send(Outgoing::End(End {
+            generation: 1,
+            last_seq: q.seq,
+            error: None,
+        }))
+        .expect("consumer attached for end");
+        drop(tx);
         let (points, flushes) = consumer.join().unwrap();
         (points, max_backlog, flushes)
     }

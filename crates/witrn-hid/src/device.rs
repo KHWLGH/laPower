@@ -166,6 +166,7 @@ impl WitrnDev {
     /// ```
     pub fn list(&mut self) -> Result<Vec<DeviceInfo>> {
         let api = self.api()?;
+        api.refresh_devices()?;
         Ok(api
             .device_list()
             .filter(|d| d.vendor_id() == WITRN_VID)
@@ -212,7 +213,10 @@ impl WitrnDev {
         let device = self.device.as_ref().ok_or(Error::NotOpen)?;
         let mut buf = vec![0u8; REPORT_LEN];
         let len = device.read_report(&mut buf, timeout_ms)?;
-        buf.truncate(len.min(REPORT_LEN));
+        if len < REPORT_LEN {
+            return Err(Error::ShortReport { len });
+        }
+        buf.truncate(REPORT_LEN);
 
         self.timestamp = Some(now());
         self.data = Some(buf);
@@ -332,11 +336,11 @@ impl WitrnDev {
         Ok((at, bytes))
     }
 
-    fn api(&mut self) -> Result<&HidApi> {
+    fn api(&mut self) -> Result<&mut HidApi> {
         if self.api.is_none() {
             self.api = Some(HidApi::new()?);
         }
-        Ok(self.api.as_ref().expect("just initialised"))
+        Ok(self.api.as_mut().expect("just initialised"))
     }
 }
 
@@ -531,6 +535,61 @@ mod tests {
         assert!(matches!(
             decode_pd_report(&mut parser, &unknown),
             Err(Error::UnknownOrderedSet { byte: 0x2A })
+        ));
+    }
+
+    #[test]
+    fn timeout_and_short_reads_return_short_report_without_clobbering_last_data() {
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+
+        struct FakeSource(RefCell<VecDeque<Vec<u8>>>);
+        impl ReportSource for FakeSource {
+            fn read_report(&self, buf: &mut [u8], _timeout_ms: Option<i32>) -> Result<usize> {
+                let next = self.0.borrow_mut().pop_front().unwrap_or_default();
+                let n = next.len().min(buf.len());
+                buf[..n].copy_from_slice(&next[..n]);
+                Ok(next.len())
+            }
+        }
+
+        let report = general_report();
+        let mut dev = WitrnDev::new();
+        dev.device = Some(Box::new(FakeSource(RefCell::new(VecDeque::from([
+            report.clone(),
+            Vec::new(),
+            vec![0xFF; 12],
+        ])))));
+
+        assert_eq!(dev.read_data_timeout(100).unwrap(), report.as_slice());
+        assert!(matches!(
+            dev.read_data_timeout(100),
+            Err(Error::ShortReport { len: 0 })
+        ));
+        assert_eq!(
+            dev.data(),
+            Some(report.as_slice()),
+            "timeout must preserve the last complete report"
+        );
+        assert!(matches!(
+            dev.read_data_timeout(100),
+            Err(Error::ShortReport { len: 12 })
+        ));
+        assert_eq!(dev.data(), Some(report.as_slice()));
+    }
+
+    #[test]
+    fn general_unpack_rejects_pd_reports_and_oversized_buffers() {
+        let dev = WitrnDev::new();
+        assert!(matches!(
+            dev.general_unpack(Some(&pd_report())),
+            Err(Error::UnknownReport { kind: 0xFE })
+        ));
+        let mut oversized = general_report();
+        oversized.push(0);
+        assert!(matches!(
+            dev.general_unpack(Some(&oversized)),
+            Err(Error::InvalidReportLength { len: 65 })
         ));
     }
 }

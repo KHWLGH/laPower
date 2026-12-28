@@ -4,7 +4,7 @@
 // KHWLGH copyright applies to local modifications; see COPYRIGHT.
 //! Data Message bodies — the `Data Objects` block of a non-extended PD message.
 
-use crate::bits::{bits, bsl, flag, hex_rev_upper, num, sl, Order};
+use crate::bits::{bits, bsl, flag, hex_rev_upper, num, require_object, sl, Order};
 use crate::context::Ctx;
 use crate::error::{ParseError, Result};
 use crate::header::Sop;
@@ -35,7 +35,13 @@ pub(crate) fn parse(
         "Source_Info" => source_info(data, bit_loc),
         "Revision" => revision(data, bit_loc),
         "Vendor_Defined" => vendor_defined(data, bit_loc, ctx),
-        "Reserved" => Ok(crate::ext_msg::reserved_block(data, bit_loc)),
+        "Reserved" => {
+            if data.len() < ctx.num_objs() * 4 {
+                Err(ParseError::Truncated { field: OBJECTS })
+            } else {
+                Ok(crate::ext_msg::reserved_block(data, bit_loc))
+            }
+        }
         _ => return None,
     };
     Some(parsed)
@@ -132,6 +138,8 @@ pub(crate) fn pdo_at(pdos: &[Metadata], rdo_raw: &str, field: &'static str) -> R
 
 fn request(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
     let raw = block_raw(data);
+    let rdo_raw = object(data, 0);
+    require_object(&rdo_raw, "Request")?;
 
     // A Request with no capabilities on record is reported rather than rejected,
     // matching the original.
@@ -145,7 +153,6 @@ fn request(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> 
     };
 
     let pdos = context_pdos(last_pdo, "Request")?;
-    let rdo_raw = object(data, 0);
     let pdo = pdo_at(pdos, &rdo_raw, "Request")?;
     let rdo = parse_rdo(&rdo_raw, (0, 31), "RDO", pdo, ctx.prop_protocol)?;
 
@@ -178,6 +185,7 @@ fn bist(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
     const F: &str = "BIST";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let mode = match sl(&raw, 0, 4) {
         "0101" => "BIST Carrier Mode",
         "1000" => "BIST Test Data",
@@ -200,11 +208,10 @@ fn bist(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
 
     let num_objs = ctx.num_objs();
     if num_objs > 1 {
-        let test = bsl(data, 4, num_objs * 4);
-        // A truncated BIST message has no test data to report.
-        if test.is_empty() {
+        if data.len() < num_objs * 4 {
             return Err(ParseError::Truncated { field: F });
         }
+        let test = bsl(data, 4, num_objs * 4);
         fields.push(Metadata::new(
             bits(test, Order::Little),
             (32, num_objs as u32 * 32 - 1),
@@ -227,6 +234,7 @@ fn battery_status(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "BSDO";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let present = flag(sl(&raw, 22, 23), F)?;
 
     let info = vec![
@@ -283,6 +291,7 @@ fn alert(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Metadata> {
     const F: &str = "ADO";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let extended_alert = flag(sl(&raw, 0, 1), F)?;
 
     let mut alerts = vec![
@@ -391,6 +400,7 @@ fn get_country_info(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "CCDO";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let ccdo = vec![
         Metadata::new(
             sl(&raw, 0, 8),
@@ -421,6 +431,7 @@ fn enter_usb(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "EUDO";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let eudo = vec![
         Metadata::reserved(sl(&raw, 0, 1), (31, 31)),
         Metadata::new(
@@ -532,6 +543,8 @@ fn enter_usb(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
 fn epr_mode(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "EPRMDO";
 
+    let raw = object(data, 0);
+    require_object(&raw, F)?;
     let action_byte = *bsl(data, 3, 4)
         .first()
         .ok_or(ParseError::Truncated { field: F })?;
@@ -592,7 +605,7 @@ fn epr_mode(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
         bit_loc,
         OBJECTS,
         Value::List(vec![Metadata::new(
-            object(data, 0),
+            raw,
             (0, 31),
             "EPRMDO",
             Value::List(eprmdo),
@@ -606,6 +619,7 @@ fn source_info(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "SIDO";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let sido = vec![
         Metadata::new(
             sl(&raw, 0, 1),
@@ -652,6 +666,7 @@ fn revision(data: &[u8], bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "RMDO";
 
     let raw = object(data, 0);
+    require_object(&raw, F)?;
     let rmdo = vec![
         Metadata::new(
             sl(&raw, 0, 4),
@@ -694,6 +709,9 @@ fn vendor_defined(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Met
     const F: &str = "VDO";
 
     let num_objs = ctx.num_objs();
+    if data.len() < num_objs * 4 {
+        return Err(ParseError::Truncated { field: F });
+    }
     let header = vdo::vdm_header(&object(data, 0), (0, 31))?;
 
     let structured = header.get("VDM Type").and_then(|m| m.value().as_str()) == Some("Structured");
@@ -712,26 +730,31 @@ fn vendor_defined(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Met
     let mut fields = vec![header];
 
     /// An unrecognised object, reported as raw hex.
-    fn opaque(data: &[u8], i: usize, name: String) -> Metadata {
-        Metadata::new(
-            object(data, i),
+    fn opaque(data: &[u8], i: usize, name: String) -> Result<Metadata> {
+        let raw = object(data, i);
+        require_object(&raw, F)?;
+        Ok(Metadata::new(
+            raw,
             object_loc(i),
             name,
             format!("0x{}", hex_rev_upper(bsl(data, i * 4, (i + 1) * 4))),
-        )
+        ))
     }
 
     match (structured, command.as_str(), command_type.as_str()) {
         (true, "Discover Identity", "ACK") => {
             fields.push(vdo::id_header_vdo(&object(data, 1), (32, 63), ctx.sop)?);
+            let cert_raw = object(data, 2);
+            require_object(&cert_raw, "Cert Stat VDO")?;
             fields.push(Metadata::new(
-                object(data, 2),
+                cert_raw,
                 (64, 95),
                 "Cert Stat VDO",
                 format!("0x{}", hex_rev_upper(bsl(data, 8, 12))),
             ));
 
             let pvdo_raw = object(data, 3);
+            require_object(&pvdo_raw, "Product VDO")?;
             let pvdo = vec![
                 Metadata::new(
                     sl(&pvdo_raw, 0, 16),
@@ -762,14 +785,18 @@ fn vendor_defined(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Met
                         .unwrap_or("");
                     match product {
                         "Active Cable" => {
-                            fields.push(vdo::active_cable_vdo1(&object(data, 4), (128, 159))?);
-                            fields.push(vdo::active_cable_vdo2(&object(data, 5), (160, 191))?);
+                            if num_objs > 4 {
+                                fields.push(vdo::active_cable_vdo1(&object(data, 4), (128, 159))?);
+                            }
+                            if num_objs > 5 {
+                                fields.push(vdo::active_cable_vdo2(&object(data, 5), (160, 191))?);
+                            }
                         }
-                        "Passive Cable" => {
-                            fields.push(vdo::passive_cable_vdo(&object(data, 4), (128, 159))?)
+                        "Passive Cable" if num_objs > 4 => {
+                            fields.push(vdo::passive_cable_vdo(&object(data, 4), (128, 159))?);
                         }
-                        "VCONN-Powered USB Device (VPD)" => {
-                            fields.push(vdo::vpd_vdo(&object(data, 4), (128, 159))?)
+                        "VCONN-Powered USB Device (VPD)" if num_objs > 4 => {
+                            fields.push(vdo::vpd_vdo(&object(data, 4), (128, 159))?);
                         }
                         _ => {}
                     }
@@ -793,17 +820,14 @@ fn vendor_defined(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Met
                     match (ufp, dfp, num_objs) {
                         (true, true, 7) => {
                             fields.push(vdo::ufp_vdo(&object(data, 4), (128, 159))?);
-                            fields.push(Metadata::new(
-                                object(data, 5),
-                                (160, 191),
-                                "Padding",
-                                "Reserved",
-                            ));
+                            let pad_raw = object(data, 5);
+                            require_object(&pad_raw, "Padding")?;
+                            fields.push(Metadata::new(pad_raw, (160, 191), "Padding", "Reserved"));
                             fields.push(vdo::dfp_vdo(&object(data, 6), (192, 223))?);
                         }
                         (true, true, n) if n > 4 => {
-                            for i in 5..n {
-                                fields.push(opaque(data, i, format!("Error VDO {i}")));
+                            for i in 4..n {
+                                fields.push(opaque(data, i, format!("Error VDO {i}"))?);
                             }
                         }
                         (true, false, n) if n > 4 => {
@@ -821,6 +845,7 @@ fn vendor_defined(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Met
         (true, "Discover SVIDs", _) if responded => {
             for i in 1..num_objs {
                 let raw = object(data, i);
+                require_object(&raw, F)?;
                 let svids = vec![
                     Metadata::new(
                         sl(&raw, 0, 16),
@@ -845,12 +870,12 @@ fn vendor_defined(data: &[u8], bit_loc: (u32, u32), ctx: &Ctx<'_>) -> Result<Met
         }
         (true, "Discover Modes", _) if responded => {
             for i in 1..num_objs {
-                fields.push(opaque(data, i, format!("Mode {i}")));
+                fields.push(opaque(data, i, format!("Mode {i}"))?);
             }
         }
         _ => {
             for i in 1..num_objs {
-                fields.push(opaque(data, i, format!("VDO {i}")));
+                fields.push(opaque(data, i, format!("VDO {i}"))?);
             }
         }
     }
@@ -971,5 +996,98 @@ mod tests {
         let ctx = ctx_for(&header, None);
         assert!(parse("Accept", &[], (16, 15), &ctx).is_none());
         assert!(parse("GoodCRC", &[], (16, 15), &ctx).is_none());
+    }
+
+    #[test]
+    fn truncated_non_pdo_data_objects_return_truncated() {
+        // BIST with NDO=1 and 0 body bytes.
+        let h = msg_header(&bits(&[0x03, 0x10], Order::Little), (0, 15), Sop::Sop).unwrap();
+        assert!(matches!(
+            parse("BIST", &[], (16, 15), &ctx_for(&h, None)).unwrap(),
+            Err(ParseError::Truncated { field: "BIST" })
+        ));
+
+        // Alert with NDO=1 and 1 body byte.
+        let h = msg_header(&bits(&[0x06, 0x10], Order::Little), (0, 15), Sop::Sop).unwrap();
+        assert!(matches!(
+            parse("Alert", &[0x02], (16, 23), &ctx_for(&h, None)).unwrap(),
+            Err(ParseError::Truncated { field: "ADO" })
+        ));
+
+        // Battery_Status with 2 bytes.
+        let h = msg_header(&bits(&[0x05, 0x10], Order::Little), (0, 15), Sop::Sop).unwrap();
+        assert!(matches!(
+            parse(
+                "Battery_Status",
+                &[0x01, 0x02],
+                (16, 31),
+                &ctx_for(&h, None)
+            )
+            .unwrap(),
+            Err(ParseError::Truncated { field: "BSDO" })
+        ));
+
+        // Discover Modes ACK with NDO=2 but only 4 bytes (missing Mode 1).
+        let h = msg_header(&bits(&[0x0F, 0x20], Order::Little), (0, 15), Sop::Sop).unwrap();
+        let vdm_hdr = 0xFF00_A043u32.to_le_bytes();
+        assert!(matches!(
+            parse("Vendor_Defined", &vdm_hdr, (16, 47), &ctx_for(&h, None)).unwrap(),
+            Err(ParseError::Truncated { field: "VDO" })
+        ));
+    }
+
+    #[test]
+    fn drd_discover_identity_fallback_keeps_object_4_and_pd2_active_cable_decodes() {
+        // 6-object DRD Discover Identity ACK (UFP = PDUSB Hub, DFP = PDUSB Hub).
+        let h = msg_header(&bits(&[0x0F, 0x60], Order::Little), (0, 15), Sop::Sop).unwrap();
+        let mut bytes = Vec::new();
+        for w in [
+            0xFF00_A041u32, // Structured Discover Identity ACK
+            0x0880_0001u32, // UFP = 001 (PDUSB Hub), DFP = 001 (PDUSB Hub)
+            0x1111_1111u32, // Cert Stat VDO
+            0x2222_3333u32, // Product VDO
+            0x4444_4444u32, // Object 4
+            0x5555_5555u32, // Object 5
+        ] {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        let block = parse("Vendor_Defined", &bytes, (16, 207), &ctx_for(&h, None))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            block.get("Error VDO 4").unwrap().value().as_str(),
+            Some("0x44444444")
+        );
+        assert_eq!(
+            block.get("Error VDO 5").unwrap().value().as_str(),
+            Some("0x55555555")
+        );
+
+        // PD 2.0 5-object Active Cable Discover Identity ACK over SOP' (VDO 1 only).
+        let h5 = msg_header(&bits(&[0x0F, 0x50], Order::Little), (0, 15), Sop::SopPrime).unwrap();
+        let ctx5 = Ctx {
+            sop: Sop::SopPrime,
+            header: &h5,
+            ex_header: None,
+            last_pdo: None,
+            last_ext: None,
+            last_rdo: None,
+            prop_protocol: false,
+        };
+        let mut cable5 = Vec::new();
+        for w in [
+            0xFF00_8041u32, // Structured v1.0 Discover Identity ACK
+            0x2060_2109u32, // Active Cable (100b at B29..27), Type-C plug
+            0x0000_0000u32, // Cert Stat
+            0x0001_0100u32, // Product
+            0x0008_2052u32, // Active Cable VDO 1
+        ] {
+            cable5.extend_from_slice(&w.to_le_bytes());
+        }
+        let block5 = parse("Vendor_Defined", &cable5, (16, 175), &ctx5)
+            .unwrap()
+            .unwrap();
+        assert!(block5.get("Active Cable VDO 1").is_some());
+        assert!(block5.get("Active Cable VDO 2").is_none());
     }
 }

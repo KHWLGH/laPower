@@ -895,3 +895,162 @@ fn pdo_cache_keeps_bounded_revision_control_evidence_since_a_query() {
 
     assert_eq!(cache.pd_messages_since(since), vec![request, response]);
 }
+
+#[test]
+fn parse_binary_pdos_handles_overflow_ascii_byte0_and_later_epr_blocks() {
+    // Overflowing digit run after `pdo:` must neither panic nor invent PDOs.
+    assert!(parse_binary_pdos(b"pdo:123456789012345678901").is_empty());
+
+    // Packed PDOs whose byte 0 falls in ASCII digits ('0'..'9') or whitespace/VT
+    // (0x09/0x0A/0x0B/0x0D/0x20) must not be consumed into `count` or skipped as padding.
+    let mut packed = b"pdo:5".to_vec();
+    packed.extend_from_slice(&fixed_pdo_le(5000, 500)); // byte 0 = 0x32 ('2')
+    packed.extend_from_slice(&fixed_pdo_le(9000, 2670)); // byte 0 = 0x0B (VT)
+    packed.extend_from_slice(&fixed_pdo_le(12000, 2660)); // byte 0 = 0x0A ('\n')
+    packed.extend_from_slice(&fixed_pdo_le(20000, 2650)); // byte 0 = 0x09 ('\t')
+    packed.extend_from_slice(&pps_pdo_le(3300, 11000, 1600)); // byte 0 = 0x20 (' ')
+    let pdos = parse_binary_pdos(&packed);
+    assert_eq!(pdos.len(), 5, "{pdos:?}");
+    assert_eq!(
+        pdos.iter()
+            .map(|p| (p.position, p.volt_max_mv, p.cur_ma))
+            .collect::<Vec<_>>(),
+        vec![
+            (1, 5000, Some(500)),
+            (2, 9000, Some(2670)),
+            (3, 12000, Some(2660)),
+            (4, 20000, Some(2650)),
+            (5, 11000, Some(1600)),
+        ]
+    );
+    assert!(!pdo_reply_incomplete(&pdos, &packed));
+
+    // Newline-delimited firmware output must still preserve byte 0 = 0x0B/0x0A/0x09.
+    let mut delimited = b"pdo:4".to_vec();
+    delimited.push(0x0B);
+    delimited.extend_from_slice(&fixed_pdo_le(5000, 3000));
+    delimited.push(b'\n');
+    delimited.extend_from_slice(&fixed_pdo_le(9000, 2670)); // byte 0 = 0x0B
+    delimited.push(b'\n');
+    delimited.extend_from_slice(&fixed_pdo_le(12000, 2660)); // byte 0 = 0x0A
+    delimited.push(b'\n');
+    delimited.extend_from_slice(&fixed_pdo_le(20000, 2650)); // byte 0 = 0x09
+    let delimited_pdos = parse_binary_pdos(&delimited);
+    assert_eq!(delimited_pdos.len(), 4, "{delimited_pdos:?}");
+    assert_eq!(delimited_pdos[1].cur_ma, Some(2670));
+    assert_eq!(delimited_pdos[2].cur_ma, Some(2660));
+    assert_eq!(delimited_pdos[3].cur_ma, Some(2650));
+
+    // Multi-block reply: initial SPR `pdo:7` followed by updated EPR `pdo:9`.
+    let mut spr = b"pdo:7".to_vec();
+    for (v, i) in [
+        (5000, 3000),
+        (9000, 3000),
+        (12000, 3000),
+        (15000, 3000),
+        (20000, 5000),
+    ] {
+        spr.extend_from_slice(&fixed_pdo_le(v, i));
+    }
+    spr.extend_from_slice(&pps_pdo_le(5000, 11000, 3000));
+    spr.extend_from_slice(&pps_pdo_le(5000, 21000, 5000));
+
+    let mut multi = spr.clone();
+    multi.extend_from_slice(b"\r\nready:5100mV,0mA\r\npdo:9");
+    multi.extend_from_slice(&spr[b"pdo:7".len()..]);
+    multi.extend_from_slice(&fixed_pdo_le(28000, 5000));
+    multi.extend_from_slice(&epr_avs_pdo_le(15000, 28000, 140));
+
+    let epr_pdos = parse_binary_pdos(&multi);
+    assert_eq!(epr_pdos.len(), 9, "{epr_pdos:?}");
+    assert_eq!(epr_pdos[7].position, 8);
+    assert_eq!(epr_pdos[7].kind, "epr_fixed");
+    assert_eq!(epr_pdos[8].position, 9);
+    assert_eq!(epr_pdos[8].kind, "epr_avs");
+    assert!(!pdo_reply_incomplete(&epr_pdos, &multi));
+
+    // If the updated EPR `pdo:9` block is truncated, completeness check requests retry.
+    let mut truncated_multi = spr;
+    truncated_multi.extend_from_slice(b"\r\nready:5100mV,0mA\r\npdo:9");
+    let spr_only = parse_binary_pdos(&truncated_multi);
+    assert_eq!(spr_only.len(), 7);
+    assert!(pdo_reply_incomplete(&spr_only, &truncated_multi));
+}
+
+#[test]
+fn switching_from_non_pd_resets_before_single_pd_entry_and_epr_req_ignores_prep_diagnostics() {
+    let mut mode = Some("qc".to_owned());
+    let mut events = Vec::new();
+    let reply = ensure_pd_protocol(
+        &mut events,
+        &mut mode,
+        |events, m| {
+            events.push("reset");
+            *m = None;
+            Ok(())
+        },
+        |events| {
+            events.push("entry pd");
+            Ok("PD ready".into())
+        },
+    )
+    .unwrap();
+    assert_eq!(events, ["reset", "entry pd"]);
+    assert_eq!(reply, "PD ready");
+    assert_eq!(mode.as_deref(), Some("pd"));
+
+    // Already in PD: neither reset nor entry runs.
+    events.clear();
+    let noop = ensure_pd_protocol(
+        &mut events,
+        &mut mode,
+        |events, _| {
+            events.push("reset");
+            Ok(())
+        },
+        |events| {
+            events.push("entry pd");
+            Ok("PD ready".into())
+        },
+    )
+    .unwrap();
+    assert!(noop.is_empty());
+    assert!(events.is_empty());
+
+    // Fresh None mode does not reset; failed entry does not trigger a hidden retry.
+    mode = None;
+    let err = ensure_pd_protocol(
+        &mut events,
+        &mut mode,
+        |events, _| {
+            events.push("reset");
+            Ok(())
+        },
+        |events| {
+            events.push("entry pd");
+            Ok("PD: FAIL".into())
+        },
+    );
+    assert!(err.is_err());
+    assert_eq!(events, ["entry pd"]);
+    assert!(mode.is_none());
+
+    // EPR PdReq must validate `response` itself, not a retry diagnostic in `preparation`.
+    let merged = finalize_pd_req(
+        "PD ready".into(),
+        "PDO retry failed; retained first capability table: timeout".into(),
+        "ok".into(),
+        "pd req=8,volt=28000,cur=5000",
+    )
+    .unwrap();
+    assert!(merged.contains("retained first capability table"));
+    assert!(merged.contains("ok"));
+
+    assert!(finalize_pd_req(
+        "PD ready".into(),
+        String::new(),
+        "request rejected".into(),
+        "pd req=8,volt=28000,cur=5000",
+    )
+    .is_err());
+}

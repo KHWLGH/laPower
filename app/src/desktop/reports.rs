@@ -64,12 +64,19 @@ impl Desktop {
     }
 
     pub(super) fn open_report(&mut self, cx: &mut Context<Self>) {
+        if self.reports.preparing {
+            self.alert(self.t("protocolReportExportBusy"), cx);
+            return;
+        }
         if !self.reports.running() {
             let (data, recording) = {
                 let state = self.feed.capture.lock().unwrap();
                 (state.data.clone(), state.recording())
             };
-            if data.len() < 2 || data.last_x() <= 0. {
+            if data.len() < 2
+                || !(data.last_x() - data.x(0)).is_finite()
+                || data.last_x() <= data.x(0)
+            {
                 self.alert(self.t("videoNoData"), cx);
                 return;
             }

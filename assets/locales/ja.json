@@ -526,6 +526,7 @@
   "videoSpaceInsufficient": "空き容量が不足しているため、レポートを書き出せません。",
   "videoStart": "動画を生成",
   "videoTargetBitrate": "目標 {mbps} Mbps · ファイルサイズは内容によって変わります",
+  "videoTempTargetInvalid": "レポートの書き出し先が無効か、書き込めません。",
   "videoTheme": "テーマ",
   "voltage": "電圧",
   "voltageBelow": "電圧 <",

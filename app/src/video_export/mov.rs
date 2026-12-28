@@ -42,7 +42,7 @@ pub fn quicktime(path: &Path) -> Result<(), String> {
     while cursor < length {
         let (prefix, size) = box_header(&mut file, cursor, length)?;
         let header = prefix as u64;
-        let kind = box_type(&mut file, cursor, prefix)?;
+        let kind = box_type(&mut file, cursor)?;
         match &kind {
             b"ftyp" => {
                 if size < header + 12 || size > u64::from(MAX_FTYP) {
@@ -110,10 +110,9 @@ fn box_header(file: &mut File, at: u64, length: u64) -> Result<(usize, u64), Str
     }
 }
 
-fn box_type(file: &mut File, at: u64, prefix: usize) -> Result<[u8; 4], String> {
+fn box_type(file: &mut File, at: u64) -> Result<[u8; 4], String> {
     let mut kind = [0u8; 4];
-    let offset = if prefix == 16 { 12 } else { 4 };
-    seek_read(file, at + offset, &mut kind)?;
+    seek_read(file, at + 4, &mut kind)?;
     Ok(kind)
 }
 
@@ -302,5 +301,54 @@ mod tests {
         let path = temp(&bytes);
         // A box that claims more bytes than the file holds is rejected before the bound.
         assert!(quicktime(&path).is_err());
+    }
+
+    #[test]
+    fn converts_64_bit_top_level_boxes() {
+        fn boxed32(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            let mut out = (body.len() as u32 + 8).to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(body);
+            out
+        }
+        fn boxed64(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            let mut out = 1u32.to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(&(body.len() as u64 + 16).to_be_bytes());
+            out.extend_from_slice(body);
+            out
+        }
+        let mut ftyp = b"isom".to_vec();
+        ftyp.extend_from_slice(&[0, 0, 0, 0]);
+        ftyp.extend_from_slice(b"isommp42");
+        let mut hdlr = vec![0u8; 8];
+        hdlr.extend_from_slice(b"vide");
+        hdlr.extend_from_slice(&[0u8; 12]);
+        hdlr.extend_from_slice(b"VideoHandler\0");
+        let mdia = boxed32(b"mdia", &boxed32(b"hdlr", &hdlr));
+        let moov = boxed32(b"trak", &mdia);
+
+        let ftyp_box = boxed64(b"ftyp", &ftyp);
+        let mdat_box = boxed64(b"mdat", &[9u8; 40]);
+        let moov_box = boxed64(b"moov", &moov);
+        let mut original = Vec::new();
+        original.extend_from_slice(&ftyp_box);
+        original.extend_from_slice(&mdat_box);
+        original.extend_from_slice(&moov_box);
+
+        let path = temp(&original);
+        quicktime(&path).unwrap();
+        let converted = std::fs::read(&path).unwrap();
+        assert_eq!(converted.len(), original.len());
+        assert_eq!(&converted[4..8], b"ftyp");
+        assert_eq!(&converted[16..20], QT_BRAND);
+        assert_eq!(&converted[24..32], b"qt  qt  ");
+        assert!(converted.windows(8).any(|window| window == b"mhlrvide"));
+        let mdat_start = ftyp_box.len();
+        let mdat_end = mdat_start + mdat_box.len();
+        assert_eq!(
+            &converted[mdat_start..mdat_end],
+            &original[mdat_start..mdat_end]
+        );
     }
 }

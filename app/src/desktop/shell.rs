@@ -680,7 +680,7 @@ impl Desktop {
                 }
             } else if self.page == Page::Settings {
                 self.navigate(self.previous, window, cx);
-            } else {
+            } else if self.page == Page::Monitor && !self.editing(window, cx) {
                 self.chart.reset_view();
                 self.update_range_stats(cx);
             }

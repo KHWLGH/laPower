@@ -162,7 +162,7 @@ pub(super) fn queue_timestamps(
         if span < new_count {
             return Err("KM003C AdcQueue 时间未递增；采集已停止".into());
         }
-        (ideal_first_us <= prev_us).then_some((prev_us, span, true))
+        (span <= nominal_span).then_some((prev_us, span, true))
     } else {
         let floor_us = clock.min_us;
         if received_us < floor_us {
@@ -172,7 +172,7 @@ pub(super) fn queue_timestamps(
         if new_count > 1 && span < new_count - 1 {
             return Err("KM003C AdcQueue 时间未递增；采集已停止".into());
         }
-        (ideal_first_us < floor_us).then_some((floor_us, span, false))
+        (span < nominal_span).then_some((floor_us, span, false))
     };
 
     let mut next = clock.clone();

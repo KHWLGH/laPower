@@ -145,6 +145,7 @@ impl Desktop {
             return;
         }
         self.settings.background_busy = true;
+        cx.notify();
         let picker = rfd::AsyncFileDialog::new()
             .set_title(self.t("chooseBackgroundTitle"))
             .add_filter(self.t("imageFilter"), &EXTENSIONS);
@@ -153,15 +154,23 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 let Some(file) = result else {
                     this.settings.background_busy = false;
+                    cx.notify();
                     return;
                 };
                 this.settings.image_id += 1;
+                let id = this.settings.image_id;
                 let blur = this.prefs.number("backgroundBlur").clamp(0., 40.) as f32;
                 this.work(
                     cx,
                     move || decode(file.path(), true, blur),
-                    |this, result, cx| {
+                    move |this, result, cx| {
                         this.settings.background_busy = false;
+                        if this.settings.image_id != id {
+                            if result.is_ok() {
+                                this.load_background(cx);
+                            }
+                            return;
+                        }
                         match result {
                             Ok(image) => {
                                 this.replace_background(Some(image), cx);

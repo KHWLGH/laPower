@@ -297,7 +297,7 @@ pub fn parse_put_data(bytes: &[u8]) -> Result<DataResponse> {
             PD_PACKET_ATTR => match pd::parse_pd_payload(&packet.payload) {
                 Ok(parsed) => {
                     pd_status = Some(parsed.status);
-                    pd_events = parsed.events;
+                    pd_events.extend(parsed.events);
                 }
                 Err(ProtocolError::TooShort { .. }) if packet.payload.is_empty() => {}
                 Err(_) => {
@@ -307,7 +307,7 @@ pub fn parse_put_data(bytes: &[u8]) -> Result<DataResponse> {
                             if let Ok(events) =
                                 pd::parse_pd_events(&packet.payload[pd::PD_STATUS_SIZE..])
                             {
-                                pd_events = events;
+                                pd_events.extend(events);
                             }
                         }
                     }
@@ -536,5 +536,53 @@ mod tests {
             pd::PdEventKind::Message(m) => assert_eq!(m.type_name(), "GoodCRC"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_put_data_accumulates_multiple_pd_packets() {
+        let build_pd_payload = |vbus_mv: u16, msg_header: u16| {
+            let mut payload = vec![0u8; pd::PD_STATUS_SIZE];
+            payload[4..6].copy_from_slice(&vbus_mv.to_le_bytes());
+            payload.extend_from_slice(&[0x87, 0x10, 0x00, 0x00, 0x00, 0x00]);
+            payload.extend_from_slice(&msg_header.to_le_bytes());
+            payload
+        };
+        let first = build_pd_payload(5000, 0x01 | (2 << 6)); // GoodCRC
+        let second = build_pd_payload(9000, 0x03 | (2 << 6)); // Accept
+
+        let mut packet = vec![0x41, 0x0A, 0x00, 0x00];
+        packet.extend_from_slice(
+            &ExtHeader {
+                attribute: PD_PACKET_ATTR,
+                next: true,
+                chunk: 0,
+                size: first.len() as u16,
+            }
+            .encode(),
+        );
+        packet.extend_from_slice(&first);
+        packet.extend_from_slice(
+            &ExtHeader {
+                attribute: PD_PACKET_ATTR,
+                next: false,
+                chunk: 1,
+                size: second.len() as u16,
+            }
+            .encode(),
+        );
+        packet.extend_from_slice(&second);
+
+        let resp = parse_put_data(&packet).unwrap();
+        assert_eq!(resp.pd_status.unwrap().vbus_mv, 9000);
+        assert_eq!(resp.pd_events.len(), 2);
+        let names: Vec<_> = resp
+            .pd_events
+            .iter()
+            .map(|e| match &e.kind {
+                pd::PdEventKind::Message(m) => m.type_name(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["GoodCRC", "Accept"]);
     }
 }

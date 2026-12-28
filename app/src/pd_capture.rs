@@ -255,8 +255,8 @@ fn parse_bytes_field(value: &serde_json::Value) -> Option<Vec<u8>> {
 fn optional_f32(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<f32> {
     map.get(key)
         .and_then(serde_json::Value::as_f64)
-        .filter(|v| v.is_finite())
         .map(|v| v as f32)
+        .filter(|v| v.is_finite())
 }
 
 fn optional_col(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
@@ -1037,6 +1037,18 @@ mod tests {
         assert_eq!(events[2].vbus, None);
         assert_eq!(events[0].gen, 1);
         assert_eq!(events[2].gen, 1);
+
+        let overflow = serde_json::json!({
+            "kind": "pd-capture",
+            "version": 2,
+            "entries": [
+                { "t": 1, "sop": "SOP", "type": "GoodCRC", "vbus": 1e300, "ibus": -1e300 }
+            ]
+        })
+        .to_string();
+        let (_, overflow_rows) = import_from_reader(overflow.as_bytes(), 0).unwrap();
+        assert_eq!(overflow_rows[0].event.vbus, None);
+        assert_eq!(overflow_rows[0].event.ibus, None);
     }
 
     #[test]

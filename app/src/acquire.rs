@@ -88,6 +88,7 @@ pub(crate) fn stamp_drained(
 }
 
 /// Why a source ended the session.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
     /// The device went away. The stream ends quietly, like a cable pulled mid-read.
     Unplugged,
@@ -99,7 +100,8 @@ pub(crate) enum Stop {
 ///
 /// `read` performs exactly one bounded step (a short wait, one transfer or one recovery
 /// attempt) so controls are answered promptly. Arrivals are appended oldest first; on
-/// `Err` nothing is appended.
+/// `Stop::Failed` nothing is appended, while a barrier hitting `Stop::Unplugged` may
+/// still flush already-drained tail arrivals before stopping.
 pub(crate) trait Source: Send {
     fn read(&mut self, rate_ms: u64, out: &mut Vec<Arrival>) -> Result<(), Stop>;
 
@@ -236,6 +238,20 @@ impl Loop<'_> {
     }
 }
 
+struct ReaderGuard {
+    running: Arc<AtomicBool>,
+    device_info: Arc<Mutex<Option<DeviceInfo>>>,
+}
+
+impl Drop for ReaderGuard {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Release);
+        if let Ok(mut info) = self.device_info.lock() {
+            *info = None;
+        }
+    }
+}
+
 /// Run until the source stops, the session is stopped, or the stream contract fails.
 pub(crate) fn run_reader<S: Source>(mut source: S, ctx: ReaderCtx) {
     let ReaderCtx {
@@ -253,6 +269,10 @@ pub(crate) fn run_reader<S: Source>(mut source: S, ctx: ReaderCtx) {
         consumed,
         end,
     } = ctx;
+    let _guard = ReaderGuard {
+        running: Arc::clone(&running),
+        device_info: Arc::clone(&device_info),
+    };
     // 读线程存活期间退出 App Nap：窗口隐藏时 HID 读取与合批定时器不被合并。
     // 录制段打开期间另外阻止系统空闲睡眠。
     let mut activity = AcquisitionActivity::begin();
@@ -302,7 +322,12 @@ pub(crate) fn run_reader<S: Source>(mut source: S, ctx: ReaderCtx) {
             // Points the device already holds belong to the window being sealed.
             let flushed = match source.barrier(&mut arrivals) {
                 Ok(()) => state.ingest(&mut arrivals).map(|_| ()),
-                Err(Stop::Unplugged) => break 'read,
+                Err(Stop::Unplugged) => {
+                    if !arrivals.is_empty() {
+                        failure = state.ingest(&mut arrivals).err();
+                    }
+                    break 'read;
+                }
                 Err(Stop::Failed(message)) => Err(message),
             };
             if let Err(error) = flushed
@@ -800,5 +825,71 @@ mod tests {
         ));
         harness.join.join().unwrap();
         assert_eq!(pds, 0, "capture off: decoded for context, not logged");
+    }
+
+    #[test]
+    fn barrier_unplug_preserves_flushed_tail_arrivals_in_original_segment() {
+        struct UnplugMidBarrier {
+            tail: Vec<Arrival>,
+        }
+        impl Source for UnplugMidBarrier {
+            fn read(&mut self, _rate_ms: u64, _out: &mut Vec<Arrival>) -> Result<(), Stop> {
+                Ok(())
+            }
+            fn barrier(&mut self, out: &mut Vec<Arrival>) -> Result<(), Stop> {
+                out.append(&mut self.tail);
+                Err(Stop::Unplugged)
+            }
+        }
+        let (tx, rx) = mpsc::sync_channel(64);
+        let (control_tx, controls) = mpsc::sync_channel(4);
+        let (reply_tx, reply_rx) = mpsc::channel();
+        control_tx
+            .send(stream::Control::Segment {
+                segment: 1,
+                pd_enabled: false,
+                reply: reply_tx,
+            })
+            .unwrap();
+        let source = UnplugMidBarrier {
+            tail: vec![sample(10, 1.0), sample(20, 2.0), sample(30, 3.0)],
+        };
+        let end_receipt = Arc::new(Mutex::new(None));
+        run_reader(
+            source,
+            ReaderCtx {
+                generation: 5,
+                epoch: Instant::now(),
+                wall_anchor_ms: 1_000,
+                running: Arc::new(AtomicBool::new(true)),
+                sample_rate: Arc::new(AtomicU64::new(10)),
+                pd_log: Arc::new(Mutex::new(PdLog::default())),
+                pd_capture: Arc::new(AtomicBool::new(false)),
+                device_info: Arc::new(Mutex::new(None)),
+                tx,
+                controls,
+                produced: Arc::new(AtomicU64::new(0)),
+                consumed: Arc::new(AtomicU64::new(u64::MAX / 2)),
+                end: Arc::clone(&end_receipt),
+            },
+        );
+        assert!(
+            reply_rx.recv().is_err(),
+            "unplugged barrier must not send a bogus boundary reply"
+        );
+        let mut samples = Vec::new();
+        let mut end = None;
+        for msg in rx {
+            match msg {
+                DeviceOutgoing::Sample(s) => samples.push(s),
+                DeviceOutgoing::End(e) => end = Some(e),
+                DeviceOutgoing::Pd(_) => {}
+            }
+        }
+        let end = end.expect("reader emitted End receipt");
+        assert_eq!(end.error, None);
+        assert_eq!(end.last_seq, 3);
+        assert_eq!(samples.len(), 3);
+        assert!(samples.iter().all(|s| s.segment == 0));
     }
 }

@@ -3,11 +3,18 @@
 // For original project contributions; see COPYRIGHT.
 use super::clock::*;
 use super::mapper::*;
-use super::parse_location;
 use super::trigger_worker::*;
+use super::{
+    classify_queue_start_error, parse_location, resolve_transient_queue_recovery, QueueStartError,
+    TransientRecovery,
+};
 use km003c::protocol::pd::{PdMessage, Sop};
 use km003c::protocol::{AdcData, QueueSample};
+use km003c::types::TriggerContext;
+use km003c::TriggerOutcome;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -315,4 +322,96 @@ fn queue_sample_mapping_keeps_signed_power_and_aux_lines() {
     assert_eq!((data.voltage, data.current, data.power), (9.0, -2.0, -18.0));
     assert!((data.cc1 - 1.65).abs() < 1e-6);
     assert_eq!(data.dp, Some(0.6));
+}
+
+#[test]
+fn first_batch_with_zero_floor_never_stamps_future_timestamps() {
+    let mut clock = QueueClock::default();
+    let recent = VecDeque::new();
+    // Fresh 1000 Hz session (min_us == 0) receiving 25 buffered samples at received_us = 8_000 us
+    // (less than nominal_span = 24_000 us).
+    let first_batch: Vec<_> = (1..=25).map(queued_sample).collect();
+    let (skip, ts) = queue_timestamps(&mut clock, &recent, &first_batch, 8_000, 3).unwrap();
+    assert_eq!(skip, 0);
+    assert_eq!(ts.len(), 25);
+    assert_eq!(ts[0], 0);
+    assert_eq!(*ts.last().unwrap(), 8_000);
+    assert!(ts.iter().all(|&t| t <= 8_000));
+    assert!(ts.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(clock.last_us, 8_000);
+
+    // Subsequent poll at received_us = 18_000 us must succeed rather than aborting on
+    // non-monotonic timestamps caused by future-stamped first-batch tails.
+    let second_batch: Vec<_> = (26..=35).map(queued_sample).collect();
+    let (skip2, ts2) = queue_timestamps(&mut clock, &recent, &second_batch, 18_000, 3).unwrap();
+    assert_eq!(skip2, 0);
+    assert_eq!(ts2.len(), 10);
+    assert!(ts2[0] > 8_000);
+    assert_eq!(*ts2.last().unwrap(), 18_000);
+    assert!(ts2.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn queue_start_errors_distinguish_unplug_transient_usb_and_permanent_failure() {
+    assert_eq!(
+        classify_queue_start_error(
+            "StartGraph 失败",
+            true,
+            "USB OUT 传输失败: Disconnected".into()
+        ),
+        QueueStartError::Unplugged
+    );
+    assert!(matches!(
+        classify_queue_start_error(
+            "StreamingAuth 失败",
+            false,
+            "USB IN 传输失败: transfer cancelled".into()
+        ),
+        QueueStartError::Transient(_)
+    ));
+    assert!(matches!(
+        classify_queue_start_error("StartGraph 失败", false, "设备拒绝 StartGraph".into()),
+        QueueStartError::Permanent(_)
+    ));
+
+    // When ADC fails (Meter enters reopen cooldown), do not fall back to 100 Hz.
+    let mut failures = 0;
+    assert_eq!(
+        resolve_transient_queue_recovery(&mut failures, false, "timeout".into()),
+        TransientRecovery::RetryAfterMeter
+    );
+    // While ADC stays healthy, retry until FAILURE_BUDGET is exhausted before falling back.
+    assert_eq!(
+        resolve_transient_queue_recovery(&mut failures, true, "timeout".into()),
+        TransientRecovery::RetryNextPoll
+    );
+    assert_eq!(
+        resolve_transient_queue_recovery(&mut failures, true, "timeout".into()),
+        TransientRecovery::Fallback("timeout".into())
+    );
+}
+
+#[test]
+fn trigger_reply_pdm_stale_tracks_drop_cdc_epoch_bumps() {
+    let epoch = Arc::new(AtomicU64::new(0));
+    let reply = TriggerReply {
+        outcome: TriggerOutcome {
+            ok: true,
+            message: "ok".into(),
+            pdos: Vec::new(),
+            protocols: Vec::new(),
+            detection: None,
+            code: None,
+            pdm_open: true,
+            context: TriggerContext::default(),
+            reset_verification: None,
+        },
+        transcript: String::new(),
+        transcript_truncated: false,
+        pdm_epoch: epoch.load(Ordering::Acquire),
+        current_pdm_epoch: Arc::clone(&epoch),
+    };
+    assert!(!reply.pdm_stale());
+    epoch.fetch_add(1, Ordering::AcqRel);
+    assert!(reply.pdm_stale());
 }

@@ -5,7 +5,7 @@
 //! Start-of-packet ordered sets, the Message Header and the Extended Message Header.
 
 use crate::bits::{flag, num, sl};
-use crate::error::Result;
+use crate::error::{ParseError, Result};
 use crate::metadata::{Metadata, Value};
 
 /// The ordered set that framed a PD message, i.e. who it is addressed to.
@@ -187,6 +187,10 @@ fn spec_revision(bits: &str) -> &'static str {
 pub(crate) fn msg_header(raw: &str, bit_loc: (u32, u32), sop: Sop) -> Result<Metadata> {
     const F: &str = "Message Header";
 
+    if raw.len() < 16 {
+        return Err(ParseError::Truncated { field: F });
+    }
+
     let extended = flag(sl(raw, 0, 1), F)?;
     let num_objs = num(sl(raw, 1, 4), F)?;
 
@@ -265,6 +269,10 @@ pub(crate) fn msg_header(raw: &str, bit_loc: (u32, u32), sop: Sop) -> Result<Met
 /// Decode the 16-bit Extended Message Header.
 pub(crate) fn ex_msg_header(raw: &str, bit_loc: (u32, u32)) -> Result<Metadata> {
     const F: &str = "Extended Message Header";
+
+    if raw.len() < 16 {
+        return Err(ParseError::Truncated { field: F });
+    }
 
     let fields = vec![
         Metadata::new(sl(raw, 0, 1), (15, 15), "Chunked", flag(sl(raw, 0, 1), F)?),
@@ -374,6 +382,23 @@ mod tests {
 
     #[test]
     fn truncated_header_is_an_error_not_a_zero() {
-        assert!(msg_header("", (0, 15), Sop::Sop).is_err());
+        assert!(matches!(
+            msg_header("", (0, 15), Sop::Sop),
+            Err(ParseError::Truncated {
+                field: "Message Header"
+            })
+        ));
+        assert!(matches!(
+            msg_header(&bits(&[0x00], Order::Little), (0, 15), Sop::Sop),
+            Err(ParseError::Truncated {
+                field: "Message Header"
+            })
+        ));
+        assert!(matches!(
+            ex_msg_header(&bits(&[0x01], Order::Little), (16, 31)),
+            Err(ParseError::Truncated {
+                field: "Extended Message Header"
+            })
+        ));
     }
 }

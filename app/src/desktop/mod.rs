@@ -302,6 +302,12 @@ impl Desktop {
     }
 
     fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_gesture(cx);
+        self.finish_slider(cx);
+        self.pd.resize_start = None;
+        if self.scroll_drag.take().is_some() {
+            cx.notify();
+        }
         if self.page != Page::Settings {
             self.previous = self.page;
         }

@@ -724,11 +724,15 @@ fn scan_range(raw: &str, unit: &str, scale: u32) -> Option<(u32, u32)> {
         if bytes[i] != b'-' {
             continue;
         }
-        let left = parse_number_end(&lower[..i])?;
+        let Some(left) = parse_number_end(&lower[..i]) else {
+            continue;
+        };
         let right_src = &lower[i + 1..];
-        let (right, consumed) = parse_number_start(right_src)?;
+        let Some((right, consumed)) = parse_number_start(right_src) else {
+            continue;
+        };
         let after = right_src[consumed..].trim_start();
-        if !after.starts_with(unit) {
+        if !after.starts_with(unit) || !unit_boundary(after, unit) {
             continue;
         }
         if unit == "v" && after.starts_with("vooc") {
@@ -780,11 +784,12 @@ fn unit_boundary(after: &str, unit: &str) -> bool {
 
 fn parse_number_end(src: &str) -> Option<f64> {
     let s = src.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.');
-    let start = s
-        .rfind(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    let num = s[start..].trim();
+    let bytes = s.as_bytes();
+    let mut start = bytes.len();
+    while start > 0 && (bytes[start - 1].is_ascii_digit() || bytes[start - 1] == b'.') {
+        start -= 1;
+    }
+    let num = &s[start..];
     if num.is_empty() || num == "." {
         return None;
     }

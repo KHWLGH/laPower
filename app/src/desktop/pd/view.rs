@@ -488,7 +488,7 @@ impl Desktop {
                     s.toggle("auto", self.t("autoscroll"), auto)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.pd.autoscroll = !auto;
-                            if !auto && !this.pd.visible.is_empty() {
+                            if !auto && !this.pd.visible.rows.is_empty() {
                                 this.pd.scroll.scroll_to_end();
                             }
                             cx.notify();
@@ -522,7 +522,7 @@ impl Desktop {
                 s.toggle_chip("auto", "", self.t("autoscroll"), auto)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pd.autoscroll = !auto;
-                        if !auto && !this.pd.visible.is_empty() {
+                        if !auto && !this.pd.visible.rows.is_empty() {
                             this.pd.scroll.scroll_to_end();
                         }
                         cx.notify();
@@ -743,7 +743,7 @@ impl Desktop {
                 "V/I".into(),
                 self.t("pdNote"),
             ],
-            Some((index, event)) => {
+            Some((number, event)) => {
                 let elapsed = event
                     .t
                     .saturating_sub(self.pd.log.origin.unwrap_or_default());
@@ -766,7 +766,7 @@ impl Desktop {
                     .replace('→', " → ")
                     .replace('←', " ← ");
                 [
-                    (index + 1).to_string(),
+                    number.to_string(),
                     time,
                     text(&event.sop),
                     display_type(&text(&event.msg_type)),
@@ -878,7 +878,8 @@ impl Desktop {
 
     fn pd_row(&self, position: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = self.skin;
-        let index = self.pd.visible[position];
+        let item = self.pd.visible.rows[position];
+        let index = item.index;
         let event = &self.pd.log.get(index).event;
         let selected = self.pd.selected == Some(index);
         let base = row()
@@ -890,7 +891,7 @@ impl Desktop {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 scroll::shift_scroll_x(&this.pd.h_scroll, event, window, cx);
             }));
-        if event.divider {
+        let Some(number) = item.number else {
             return base
                 .h(s.p(24.))
                 .bg(s.chrome)
@@ -908,11 +909,11 @@ impl Desktop {
                     .text_color(s.muted),
                 )
                 .child(div().flex_1().h(px(1.)).bg(s.line));
-        }
+        };
         base.cursor_pointer()
             .bg(if selected { s.tint } else { s.panel })
             .when(!selected, |b| b.hover(move |b| b.bg(s.hover)))
-            .child(self.pd_columns(Some((position, event))))
+            .child(self.pd_columns(Some((number.get(), event))))
             .on_click(cx.listener(move |this, _, _, cx| this.select_pd(index, cx)))
     }
 
@@ -1247,7 +1248,7 @@ impl Desktop {
             .min_w_0()
             .when(side, |b| b.h_full().w(relative(self.pd.split)))
             .when(!side, |b| b.w_full().h(relative(self.pd.split)));
-        list = if self.pd.visible.is_empty() {
+        list = if self.pd.visible.rows.is_empty() {
             list.child(
                 div()
                     .id("pd-hscroll-empty")

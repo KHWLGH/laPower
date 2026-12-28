@@ -138,6 +138,7 @@ pub(crate) fn connect(
     let (trigger_tx, trigger_rx) = mpsc::channel();
     let busy = Arc::new(AtomicBool::new(false));
     let cancel = Arc::new(AtomicBool::new(false));
+    let pdm_epoch = Arc::new(AtomicU64::new(0));
     let trigger_feed = feed.clone();
     let source_feed = feed.clone();
     let source_rate = Arc::clone(&state.sample_rate);
@@ -149,6 +150,7 @@ pub(crate) fn connect(
         let running = Arc::clone(&seed.running);
         let generation = seed.generation;
         let cache = pdo_cache.clone();
+        let trigger_pdm_epoch = Arc::clone(&pdm_epoch);
         let trigger_join = thread::spawn(move || {
             trigger_loop(
                 session,
@@ -157,6 +159,7 @@ pub(crate) fn connect(
                 cache,
                 trigger_feed,
                 generation,
+                trigger_pdm_epoch,
             )
         });
         let source = Km003cSource {
@@ -171,6 +174,7 @@ pub(crate) fn connect(
             hardware_id: None,
             queue: None,
             queue_failed: false,
+            queue_start_failures: 0,
             rate_override: None,
             last_sample_us: None,
             last_temperature: None,
@@ -201,6 +205,7 @@ struct Km003cSource {
     hardware_id: Option<[u8; 12]>,
     queue: Option<QueueMode>,
     queue_failed: bool,
+    queue_start_failures: u32,
     rate_override: Option<u64>,
     /// Monotonic floor from emitted samples and sealed control boundaries so rate switches,
     /// segment starts, and handle reopens never backdate AdcQueue timestamps.
@@ -311,10 +316,12 @@ impl Source for Km003cSource {
     fn set_rate(&mut self, rate_ms: u64) {
         if rate_ms == 1 {
             self.queue_failed = false;
+            self.queue_start_failures = 0;
             self.next_poll = Instant::now();
         } else {
             self.stop_queue();
             self.queue_failed = false;
+            self.queue_start_failures = 0;
         }
     }
 
@@ -353,6 +360,49 @@ fn read_firmware_metadata(meter: &mut Meter, cache: &PdoCache) {
     cache.set_firmware_diagnostic(diagnostic);
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum QueueStartError {
+    Unplugged,
+    Transient(String),
+    Permanent(String),
+}
+
+pub(super) fn classify_queue_start_error(
+    stage: &str,
+    disconnected: bool,
+    detail: String,
+) -> QueueStartError {
+    if disconnected {
+        QueueStartError::Unplugged
+    } else if detail.contains("USB OUT 传输失败") || detail.contains("USB IN 传输失败") {
+        QueueStartError::Transient(format!("{stage}: {detail}"))
+    } else {
+        QueueStartError::Permanent(format!("{stage}: {detail}"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TransientRecovery {
+    RetryAfterMeter,
+    RetryNextPoll,
+    Fallback(String),
+}
+
+pub(super) fn resolve_transient_queue_recovery(
+    failures: &mut u32,
+    adc_succeeded: bool,
+    error: String,
+) -> TransientRecovery {
+    *failures += 1;
+    if !adc_succeeded {
+        TransientRecovery::RetryAfterMeter
+    } else if *failures >= meter::FAILURE_BUDGET {
+        TransientRecovery::Fallback(error)
+    } else {
+        TransientRecovery::RetryNextPoll
+    }
+}
+
 impl Km003cSource {
     fn refresh_metadata(&mut self) {
         self.pdo_cache.clear();
@@ -365,15 +415,27 @@ impl Km003cSource {
                 // The reader will have lowered the shared setting after the first failure.
                 return self.read_adc(out);
             }
-            if let Err(error) = self.start_queue() {
-                self.queue_failed = true;
-                self.rate_override = Some(10);
-                self.sample_rate.store(10, Ordering::Release);
-                self.feed.send(Notice::HighRateFailed {
-                    generation: self.generation,
-                    error,
-                });
+            // Wait for Meter::step() to finish reopen cooldown before attempting start_queue().
+            if self.meter.device_mut().is_none() {
                 return self.read_adc(out);
+            }
+            let now = Instant::now();
+            if now < self.next_poll {
+                thread::sleep((self.next_poll - now).min(MAX_WAIT));
+                return Ok(());
+            }
+            match self.start_queue() {
+                Ok(()) => {
+                    self.queue_start_failures = 0;
+                }
+                Err(QueueStartError::Unplugged) => return Err(Stop::Unplugged),
+                Err(QueueStartError::Permanent(error)) => {
+                    self.fail_queue(error);
+                    return self.read_adc(out);
+                }
+                Err(QueueStartError::Transient(error)) => {
+                    return self.recover_queue_start(error, out);
+                }
             }
         }
         let now = Instant::now();
@@ -443,37 +505,84 @@ impl Km003cSource {
         }
     }
 
-    fn start_queue(&mut self) -> Result<(), String> {
+    fn recover_queue_start(&mut self, error: String, out: &mut Vec<Arrival>) -> Result<(), Stop> {
+        let now = Instant::now();
+        let step = self.meter.step(Attribute::ADC_AND_PD, now);
+        let received_us = self.epoch.elapsed().as_micros() as u64;
+        self.next_poll = next_on_grid(self.next_poll, POLL_INTERVAL, Instant::now());
+        match step {
+            Ok(Step::Data(response)) => {
+                self.deliver(response, received_us, out);
+                match resolve_transient_queue_recovery(&mut self.queue_start_failures, true, error)
+                {
+                    TransientRecovery::Fallback(message) => self.fail_queue(message),
+                    TransientRecovery::RetryNextPoll | TransientRecovery::RetryAfterMeter => {}
+                }
+                Ok(())
+            }
+            Ok(Step::Idle(wait)) => {
+                let _ =
+                    resolve_transient_queue_recovery(&mut self.queue_start_failures, false, error);
+                self.next_poll = Instant::now() + wait;
+                Ok(())
+            }
+            Ok(Step::Reopened) => {
+                let _ =
+                    resolve_transient_queue_recovery(&mut self.queue_start_failures, false, error);
+                self.refresh_metadata();
+                let _ = self.trigger_tx.send(TriggerMsg::DropCdc);
+                Ok(())
+            }
+            Err(meter::Stop::Unplugged) => Err(Stop::Unplugged),
+            Err(meter::Stop::Failed(message)) => Err(Stop::Failed(message)),
+        }
+    }
+
+    fn start_queue(&mut self) -> Result<(), QueueStartError> {
         let hardware_id = if let Some(hardware_id) = self.hardware_id {
             hardware_id
         } else {
             let device = self
                 .meter
                 .device_mut()
-                .ok_or_else(|| "Bulk 设备当前不可用".to_string())?;
-            let hardware_id = device
-                .memory_read(0x4001_0450, 12)
-                .map_err(|error| format!("读取 HardwareID 失败: {error:#}"))?;
+                .ok_or_else(|| QueueStartError::Transient("Bulk 设备当前不可用".to_string()))?;
+            let hardware_id = device.memory_read(0x4001_0450, 12).map_err(|error| {
+                classify_queue_start_error(
+                    "读取 HardwareID 失败",
+                    bulk::is_disconnected(&error),
+                    format!("{error:#}"),
+                )
+            })?;
             let hardware_id: [u8; 12] = hardware_id
                 .try_into()
-                .map_err(|_| "HardwareID 长度错误".to_string())?;
+                .map_err(|_| QueueStartError::Permanent("HardwareID 长度错误".to_string()))?;
             self.hardware_id = Some(hardware_id);
             hardware_id
         };
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|error| format!("系统时钟错误: {error}"))?
+            .map_err(|error| QueueStartError::Permanent(format!("系统时钟错误: {error}")))?
             .as_millis() as u64;
         let device = self
             .meter
             .device_mut()
-            .ok_or_else(|| "Bulk 设备当前不可用".to_string())?;
+            .ok_or_else(|| QueueStartError::Transient("Bulk 设备当前不可用".to_string()))?;
         device
             .stream_auth(hardware_id, timestamp_ms)
-            .map_err(|error| format!("StreamingAuth 失败: {error:#}"))?;
-        device
-            .start_graph(3)
-            .map_err(|error| format!("StartGraph 失败: {error:#}"))?;
+            .map_err(|error| {
+                classify_queue_start_error(
+                    "StreamingAuth 失败",
+                    bulk::is_disconnected(&error),
+                    format!("{error:#}"),
+                )
+            })?;
+        device.start_graph(3).map_err(|error| {
+            classify_queue_start_error(
+                "StartGraph 失败",
+                bulk::is_disconnected(&error),
+                format!("{error:#}"),
+            )
+        })?;
         let mut clock = QueueClock::default();
         if let Some(fence) = self.last_sample_us {
             clock.fence(fence);

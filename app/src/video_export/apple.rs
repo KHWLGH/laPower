@@ -41,8 +41,8 @@ const CODEC_HEVC: u32 = 0x6876_6331;
 /// kCVPixelFormatType_32BGRA.
 const PIXEL_FORMAT_BGRA: u32 = 0x4247_5241;
 const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-/// CFNumberType: SInt32.
-const CF_NUMBER_SINT32: i32 = 3;
+/// CFNumberType (`CFIndex`): kCFNumberSInt32Type.
+const CF_NUMBER_SINT32: isize = 3;
 /// kCMTimeFlags_Valid.
 const CM_TIME_FLAGS_VALID: u32 = 1;
 
@@ -76,7 +76,7 @@ extern "C" {
         string: *const c_char,
         encoding: u32,
     ) -> CFStringRef;
-    fn CFNumberCreate(allocator: CFTypeRef, kind: i32, value: *const c_void) -> CFNumberRef;
+    fn CFNumberCreate(allocator: CFTypeRef, kind: isize, value: *const c_void) -> CFNumberRef;
     fn CFRelease(value: CFTypeRef);
     fn CFBooleanGetValue(value: CFTypeRef) -> u8;
     fn CFArrayGetCount(array: CFArrayRef) -> isize;
@@ -89,7 +89,7 @@ extern "C" {
         key_callbacks: *const c_void,
         value_callbacks: *const c_void,
     ) -> CFDictionaryRef;
-    fn CFDictionaryContainsKey(dictionary: CFDictionaryRef, key: *const c_void) -> u8;
+    fn CFDictionaryGetValue(dictionary: CFDictionaryRef, key: *const c_void) -> *const c_void;
 }
 
 #[link(name = "CoreVideo", kind = "framework")]
@@ -647,7 +647,8 @@ unsafe fn is_keyframe(sample: CMSampleBufferRef) -> bool {
         return true;
     }
     let key = cf_string("NotSync");
-    let not_sync = unsafe { CFDictionaryContainsKey(dictionary, key) } != 0;
+    let value = unsafe { CFDictionaryGetValue(dictionary, key) };
+    let not_sync = !value.is_null() && unsafe { CFBooleanGetValue(value) } != 0;
     unsafe { CFRelease(key) };
     !not_sync
 }

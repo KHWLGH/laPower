@@ -233,6 +233,7 @@ impl<D: HidReader> HidSource<D> {
                     .extend(report_payload(&self.buf[..read_len.min(self.buf.len())]));
                 let mut newest_at = received_at;
                 let mut empty = false;
+                let mut unplugged = false;
                 for _ in 1..BACKLOG_DRAIN_CAP {
                     match self.device.read_timeout(&mut self.buf, 0) {
                         Ok(len) if len > 0 => {
@@ -246,8 +247,8 @@ impl<D: HidReader> HidSource<D> {
                             break;
                         }
                         Err(_) if require_empty => {
-                            self.drained.clear();
-                            return Err(acquire::Stop::Unplugged);
+                            unplugged = true;
+                            break;
                         }
                         // A normal read error resurfaces on the next blocking read.
                         Err(_) => break,
@@ -255,7 +256,7 @@ impl<D: HidReader> HidSource<D> {
                 }
                 // A boundary must not leave older reports for the new segment or rate.
                 // Probe once at the cap; fail explicitly rather than seal an incomplete drain.
-                if require_empty && !empty {
+                if require_empty && !empty && !unplugged {
                     match self.device.read_timeout(&mut self.buf, 0) {
                         Ok(0) => {}
                         Ok(_) => {
@@ -266,8 +267,7 @@ impl<D: HidReader> HidSource<D> {
                             ));
                         }
                         Err(_) => {
-                            self.drained.clear();
-                            return Err(acquire::Stop::Unplugged);
+                            unplugged = true;
                         }
                     }
                 }
@@ -278,6 +278,9 @@ impl<D: HidReader> HidSource<D> {
                     WITRN_REPORT_SPACING_US,
                     out,
                 );
+                if unplugged {
+                    return Err(acquire::Stop::Unplugged);
+                }
             }
             Err(_) => return Err(acquire::Stop::Unplugged),
         }
@@ -323,4 +326,60 @@ pub(crate) fn parse_device_data(buf: &[u8]) -> Option<DeviceData> {
         ah: Some(sample.ah),
         wh: Some(sample.wh),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acquire::Source;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    fn sample_frame() -> [u8; 64] {
+        let mut frame = [0u8; 64];
+        frame[0] = 0xFF;
+        frame[46..50].copy_from_slice(&5.0f32.to_le_bytes());
+        frame[50..54].copy_from_slice(&1.0f32.to_le_bytes());
+        frame
+    }
+
+    struct ScriptedHid(Mutex<VecDeque<Result<[u8; 64], hidapi::HidError>>>);
+
+    impl HidReader for ScriptedHid {
+        fn read_timeout(
+            &self,
+            buf: &mut [u8],
+            _timeout_ms: i32,
+        ) -> Result<usize, hidapi::HidError> {
+            match self.0.lock().unwrap().pop_front() {
+                Some(Ok(report)) => {
+                    buf[..report.len()].copy_from_slice(&report);
+                    Ok(report.len())
+                }
+                Some(Err(err)) => Err(err),
+                None => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn barrier_flushes_already_drained_reports_before_reporting_unplug() {
+        for count in [3, BACKLOG_DRAIN_CAP] {
+            let steps: VecDeque<_> = (0..count)
+                .map(|_| Ok(sample_frame()))
+                .chain([Err(hidapi::HidError::HidApiErrorEmpty)])
+                .collect();
+            let epoch = Instant::now() - Duration::from_millis(100);
+            let mut source = HidSource::new(ScriptedHid(Mutex::new(steps)), epoch);
+            let mut out = Vec::new();
+            let err = source.barrier(&mut out).unwrap_err();
+            assert_eq!(err, acquire::Stop::Unplugged);
+            assert_eq!(
+                out.len(),
+                count,
+                "mid-barrier unplug must not drop already-read tail reports (count={count})"
+            );
+            assert!(out.windows(2).all(|w| w[0].received_us <= w[1].received_us));
+        }
+    }
 }

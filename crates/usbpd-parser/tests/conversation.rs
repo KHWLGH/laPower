@@ -554,3 +554,127 @@ fn dropping_a_deeper_tree_than_any_message_does_not_run_the_stack_down() {
         .join()
         .expect("dropping the tree overflowed the stack");
 }
+
+#[test]
+fn unchunked_epr_source_capabilities_decode_all_pdos_and_resolve_requests() {
+    let mut epr_pdos = [0u32; 11];
+    epr_pdos[..6].copy_from_slice(&PDOS);
+    // Position 7 left empty (0), position 8 = 28 V / 5 A EPR Fixed, position 9 = EPR AVS 15-28 V 140 W.
+    epr_pdos[7] = (560u32 << 10) | 500;
+    epr_pdos[8] = (0b1101u32 << 28) | (280u32 << 17) | (150u32 << 8) | 140;
+    epr_pdos[9] = (720u32 << 10) | 500; // 36 V / 5 A
+    epr_pdos[10] = (960u32 << 10) | 500; // 48 V / 5 A
+
+    for ndo in [0u16, 7] {
+        let mut wire = header(1, ndo, 0, 1, 1, 0b10001).to_le_bytes().to_vec();
+        wire.extend_from_slice(&((epr_pdos.len() * 4) as u16).to_le_bytes()); // Chunked=0, Data Size=44
+        for word in epr_pdos {
+            wire.extend_from_slice(&word.to_le_bytes());
+        }
+
+        let mut parser = Parser::new();
+        let msg = parser
+            .try_parse(&wire, opts())
+            .expect("unchunked EPR_Source_Capabilities must decode");
+        assert!(is_pdo(&msg));
+        let pdos = msg.data_objects().unwrap();
+        assert_eq!(pdos.len(), 11);
+        assert_eq!(pdos[0].quick_pdo(), Some("F 5.0V@3.0A"));
+        assert_eq!(pdos[6].value().as_str(), Some("Empty PDO"));
+        assert_eq!(pdos[7].quick_pdo(), Some("EF 28.0V@5.0A"));
+        assert_eq!(pdos[8].quick_pdo(), Some("EA 15.0-28.0V@140W"));
+        assert_eq!(pdos[10].quick_pdo(), Some("EF 48.0V@5.0A"));
+
+        // Follow-up Request for PDO 8 resolves against the stored EPR capabilities.
+        let req = parser
+            .try_parse(
+                &message(
+                    header(0, 1, 1, 0, 0, 2),
+                    &[(8u32 << 28) | (500 << 10) | 500],
+                ),
+                opts(),
+            )
+            .expect("Request after unchunked EPR_Source_Capabilities must resolve");
+        assert_eq!(
+            req.get("Data Objects")
+                .unwrap()
+                .get("RDO")
+                .unwrap()
+                .quick_rdo(),
+            Some("[8] EF 28.0V@5.0A")
+        );
+    }
+}
+
+#[test]
+fn chunk_reassembly_rejects_mismatched_message_type_sop_or_data_size() {
+    let mut epr_chunk0_block = Vec::new();
+    for word in &PDOS {
+        epr_chunk0_block.extend_from_slice(&word.to_le_bytes());
+    }
+    epr_chunk0_block.extend_from_slice(&[0u8; 2]); // 26 bytes total
+    let chunk0 = extended(
+        header(1, 7, 0, 1, 1, 0b10001), // EPR_Source_Capabilities
+        1 << 15 | 44,                   // Chunked=1, Chunk=0, Data Size=44
+        &epr_chunk0_block,
+        7,
+    );
+
+    let mut parser = Parser::new();
+    let first = parser.try_parse(&chunk0, opts()).unwrap();
+    assert_eq!(
+        first.get("Data Block").unwrap().value().as_str(),
+        Some("Incomplete Data")
+    );
+
+    // Different Message Type sharing "Data Block" (EPR_Sink_Capabilities, Vendor_Defined_Extended).
+    for other_type in [0b10010u16, 0b11110] {
+        let wrong_type = extended(
+            header(1, 5, 1, 0, 0, other_type),
+            1 << 15 | 1 << 11 | 44, // Chunked=1, Chunk=1, Data Size=44
+            &[0u8; 18],
+            5,
+        );
+        assert!(
+            parser.try_parse(&wrong_type, opts()).is_err(),
+            "chunk 1 of type {other_type:#07b} must not splice onto EPR_Source_Capabilities"
+        );
+    }
+
+    // Different SOP*.
+    let same_chunk1 = extended(
+        header(1, 5, 1, 1, 1, 0b10001),
+        1 << 15 | 1 << 11 | 44,
+        &[0u8; 18],
+        5,
+    );
+    assert!(
+        parser
+            .try_parse(
+                &same_chunk1,
+                ParseOptions {
+                    sop: Sop::SopPrime,
+                    ..Default::default()
+                },
+            )
+            .is_err(),
+        "chunk 1 over SOP' must not splice onto SOP chunk 0"
+    );
+
+    // Different Data Size.
+    let wrong_size = extended(
+        header(1, 5, 1, 1, 1, 0b10001),
+        1 << 15 | 1 << 11 | 40,
+        &[0u8; 18],
+        5,
+    );
+    assert!(
+        parser.try_parse(&wrong_size, opts()).is_err(),
+        "chunk 1 with different Data Size must not splice"
+    );
+
+    // Genuine matching chunk 1 still reassembles cleanly.
+    let completed = parser.try_parse(&same_chunk1, opts()).unwrap();
+    assert!(is_pdo(&completed));
+    assert_eq!(completed.data_objects().unwrap().len(), 11);
+}

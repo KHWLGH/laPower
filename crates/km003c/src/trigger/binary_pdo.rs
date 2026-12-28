@@ -140,29 +140,147 @@ fn pdo_voltage_ok(p: &WirePdo) -> bool {
     min > 0 && max > 0 && max <= 50_000 && min <= max
 }
 
-/// Whitespace / control padding the firmware may insert around binary PDO words.
+const MAX_BINARY_PDO_COUNT: usize = 15;
+const MAX_LEADING_PADDING: usize = 8;
+
+/// Leading whitespace / control padding the firmware may insert after `pdo:N`.
 /// Do NOT include `,` / `;` — those can be valid LE object bytes (e.g. 5V/3A starts with 0x2C).
 fn is_pdo_padding(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0B | 0x00)
 }
 
-/// Between objects, skip newlines / VT — but not `0x00`, which is an empty PDO word.
-fn is_inter_word_padding(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0B)
+fn pdo_word_ok(word: u32, slot: u8, pdo: &WirePdo) -> bool {
+    if !pdo_voltage_ok(pdo) {
+        return false;
+    }
+    match pdo {
+        WirePdo::Fixed {
+            voltage_mv,
+            max_current_ma,
+            ..
+        } => {
+            if *max_current_ma == 0 || (word & (1 << 22)) != 0 {
+                return false;
+            }
+            if slot == 1 {
+                *voltage_mv == 5000
+            } else {
+                // USB-PD Table 6-9: bits 29..22 are reserved (0) on Fixed PDOs after PDO 1.
+                (word >> 22) & 0xFF == 0
+            }
+        }
+        WirePdo::Battery { max_power_mw, .. } => slot > 1 && *max_power_mw > 0,
+        WirePdo::Variable { max_current_ma, .. } => slot > 1 && *max_current_ma > 0,
+        WirePdo::Pps { max_current_ma, .. } => slot > 1 && *max_current_ma > 0,
+        WirePdo::Avs {
+            pdp_w,
+            epr,
+            max_current_9v_15v_ma,
+            max_current_15v_20v_ma,
+            ..
+        } => {
+            slot > 1
+                && if *epr {
+                    *pdp_w > 0
+                } else {
+                    max_current_9v_15v_ma.is_some() || max_current_15v_20v_ma.is_some()
+                }
+        }
+        WirePdo::Unknown(_) => false,
+    }
 }
 
-fn try_parse_pdo_stream(raw: &[u8], start: usize, count: Option<usize>) -> Vec<(u8, WirePdo)> {
+fn pdo_word_clean(word: u32, pdo: &WirePdo) -> bool {
+    match pdo {
+        WirePdo::Fixed {
+            voltage_mv,
+            max_current_ma,
+            ..
+        } => *voltage_mv >= 5000 && *max_current_ma <= 5000,
+        WirePdo::Pps {
+            min_voltage_mv,
+            max_voltage_mv,
+            max_current_ma,
+        } => {
+            (word & 0x0601_0080) == 0
+                && *min_voltage_mv < *max_voltage_mv
+                && *max_current_ma <= 5000
+        }
+        WirePdo::Avs {
+            min_voltage_mv,
+            max_voltage_mv,
+            pdp_w,
+            epr: true,
+            ..
+        } => (word & (1 << 16)) == 0 && *min_voltage_mv < *max_voltage_mv && *pdp_w <= 240,
+        WirePdo::Avs {
+            epr: false,
+            max_current_9v_15v_ma,
+            max_current_15v_20v_ma,
+            ..
+        } => {
+            (word & 0x03F0_0000) == 0
+                && max_current_9v_15v_ma.is_none_or(|a| a <= 5000)
+                && max_current_15v_20v_ma.is_none_or(|a| a <= 5000)
+        }
+        WirePdo::Battery {
+            min_voltage_mv,
+            max_voltage_mv,
+            ..
+        } => *min_voltage_mv < *max_voltage_mv,
+        WirePdo::Variable {
+            min_voltage_mv,
+            max_voltage_mv,
+            max_current_ma,
+        } => *min_voltage_mv < *max_voltage_mv && *max_current_ma <= 5000,
+        WirePdo::Unknown(_) => false,
+    }
+}
+
+fn is_clean_stream_end(raw: &[u8], pos: usize) -> bool {
+    match raw.get(pos) {
+        None => true,
+        Some(&b) => matches!(b, b'\r' | b'\n' | b' ' | b'\t') || b.is_ascii_alphabetic(),
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct CandidateScore {
+    clean: usize,
+    parsed: usize,
+    max_pos: u8,
+    exact_slots: bool,
+    clean_end: bool,
+    packed: bool,
+    lead: std::cmp::Reverse<usize>,
+}
+
+struct BinaryCandidate {
+    declared: usize,
+    parsed: Vec<(u8, WirePdo)>,
+    score: CandidateScore,
+}
+
+fn try_parse_pdo_stream(
+    raw: &[u8],
+    start: usize,
+    declared: usize,
+    newline_delimited: bool,
+    lead: usize,
+) -> Option<BinaryCandidate> {
     let mut pos = start;
     let mut slot: u8 = 0;
     let mut parsed = Vec::new();
-    loop {
-        if let Some(n) = count {
-            if slot as usize >= n {
-                break;
+    let mut clean = 0usize;
+    while (slot as usize) < declared {
+        if newline_delimited && slot > 0 {
+            // Consume at most one line break between words so valid LE byte-0 values
+            // (0x09, 0x0A, 0x0B, 0x0D, 0x20) are never eaten.
+            if raw.get(pos..pos + 2) == Some(b"\r\n") {
+                pos += 2;
+            } else if raw.get(pos) == Some(&b'\n') {
+                pos += 1;
             }
-        }
-        while pos < raw.len() && is_inter_word_padding(raw[pos]) {
-            pos += 1;
         }
         if pos + 4 > raw.len() {
             break;
@@ -171,65 +289,119 @@ fn try_parse_pdo_stream(raw: &[u8], start: usize, count: Option<usize>) -> Vec<(
         pos += 4;
         slot = slot.saturating_add(1);
         if word == 0 {
-            if count.is_none() {
+            if slot == 1 {
                 break;
             }
             continue;
         }
         let pdo = WirePdo::parse(word);
-        if matches!(pdo, WirePdo::Unknown(_)) || !pdo_voltage_ok(&pdo) {
-            if count.is_none() {
-                break;
-            }
-            continue;
+        if !pdo_word_ok(word, slot, &pdo) {
+            break;
+        }
+        if pdo_word_clean(word, &pdo) {
+            clean += 1;
         }
         parsed.push((slot, pdo));
     }
-    parsed
-}
-
-fn pdo_parse_better(a: &[(u8, WirePdo)], b: &[(u8, WirePdo)]) -> bool {
-    let max_a = a.iter().map(|(p, _)| *p).max().unwrap_or(0);
-    let max_b = b.iter().map(|(p, _)| *p).max().unwrap_or(0);
-    b.len() > a.len() || (b.len() == a.len() && max_b > max_a)
-}
-
-/// Decode KM003C CDC `pd pdo` binary tails: ASCII `pdo:N` followed by LE u32 objects.
-/// Firmware may insert newlines / control bytes between objects.
-pub(super) fn parse_binary_pdos(raw: &[u8]) -> Vec<TriggerPdo> {
-    let lower: Vec<u8> = raw.iter().map(|b| b.to_ascii_lowercase()).collect();
-    let marker = b"pdo:";
-    let Some(start) = lower.windows(marker.len()).position(|w| w == marker) else {
-        return Vec::new();
+    if parsed.is_empty() {
+        return None;
+    }
+    let max_pos = parsed.iter().map(|(p, _)| *p).max().unwrap_or(0);
+    let score = CandidateScore {
+        clean,
+        parsed: parsed.len(),
+        max_pos,
+        exact_slots: slot as usize == declared,
+        clean_end: is_clean_stream_end(raw, pos),
+        packed: !newline_delimited,
+        lead: std::cmp::Reverse(lead),
     };
-    let after_marker = start + marker.len();
-    let mut idx = after_marker;
-    let mut count: Option<usize> = None;
-    while idx < raw.len() && raw[idx].is_ascii_digit() {
-        let digit = (raw[idx] - b'0') as usize;
-        count = Some(count.unwrap_or(0) * 10 + digit);
-        idx += 1;
+    Some(BinaryCandidate {
+        declared,
+        parsed,
+        score,
+    })
+}
+
+fn parse_bounded_decimal(digits: &[u8]) -> Option<usize> {
+    if digits.is_empty() {
+        return None;
     }
-    while idx < raw.len() && is_pdo_padding(raw[idx]) {
-        idx += 1;
+    let mut value: usize = 0;
+    for &b in digits {
+        let digit = usize::from(b.checked_sub(b'0')?);
+        value = value.checked_mul(10)?.checked_add(digit)?;
+        if value > MAX_BINARY_PDO_COUNT {
+            return None;
+        }
+    }
+    (value > 0).then_some(value)
+}
+
+fn parse_marker_block(raw: &[u8], after_marker: usize) -> Option<BinaryCandidate> {
+    let digit_end = raw[after_marker..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count()
+        + after_marker;
+    let digit_len = digit_end - after_marker;
+    // A valid count is 1..=15 (1..=2 digits), optionally abutting PDO 1 bytes.
+    // Long ASCII digit runs (e.g. `pdo:123456789012345678901`) are not binary PDO tails.
+    if digit_len == 0 || digit_len > 5 {
+        return None;
     }
 
-    let mut best: Vec<(u8, WirePdo)> = Vec::new();
-    for align in 0..=3 {
-        let parsed = try_parse_pdo_stream(raw, idx + align, count);
-        if parsed.is_empty() {
+    let mut best: Option<BinaryCandidate> = None;
+    for prefix_len in 1..=digit_len.min(2) {
+        let Some(declared) = parse_bounded_decimal(&raw[after_marker..after_marker + prefix_len])
+        else {
             continue;
-        }
-        if pdo_parse_better(&best, &parsed) {
-            best = parsed;
-        }
-        if let Some(n) = count {
-            if best.len() == n {
-                break;
+        };
+        let after_digits = after_marker + prefix_len;
+        let pad_len = raw[after_digits..]
+            .iter()
+            .take_while(|&&b| is_pdo_padding(b))
+            .count()
+            .min(MAX_LEADING_PADDING);
+        let max_lead = (pad_len + 3).min(raw.len().saturating_sub(after_digits));
+        for lead in 0..=max_lead {
+            let start = after_digits + lead;
+            for newline_delimited in [false, true] {
+                if let Some(cand) =
+                    try_parse_pdo_stream(raw, start, declared, newline_delimited, lead)
+                {
+                    if best.as_ref().is_none_or(|b| cand.score > b.score) {
+                        best = Some(cand);
+                    }
+                }
             }
         }
     }
-    wire_pdos_indexed(&best)
+    best
+}
+
+fn pdo_marker_positions(raw: &[u8]) -> Vec<usize> {
+    const MARKER: &[u8] = b"pdo:";
+    raw.windows(MARKER.len())
+        .enumerate()
+        .filter_map(|(i, w)| w.eq_ignore_ascii_case(MARKER).then_some(i + MARKER.len()))
+        .collect()
+}
+
+/// Decode KM003C CDC `pd pdo` binary tails: ASCII `pdo:N` followed by LE u32 objects.
+/// Firmware may emit multiple `pdo:N` updates (e.g. SPR then EPR) and optional line breaks.
+pub(super) fn parse_binary_pdos(raw: &[u8]) -> Vec<TriggerPdo> {
+    let mut best: Vec<TriggerPdo> = Vec::new();
+    for after_marker in pdo_marker_positions(raw) {
+        let Some(cand) = parse_marker_block(raw, after_marker) else {
+            continue;
+        };
+        let pdos = wire_pdos_indexed(&cand.parsed);
+        if !pdos.is_empty() && pdo_list_score(&pdos) >= pdo_list_score(&best) {
+            best = pdos;
+        }
+    }
+    best
 }
 
 fn pdo_list_score(pdos: &[TriggerPdo]) -> (u8, usize) {
@@ -252,20 +424,37 @@ pub(super) fn pick_trigger_pdos(
     merge_trigger_pdos(binary, ascii)
 }
 
+fn declared_count_at_marker(raw: &[u8], after_marker: usize) -> Option<u8> {
+    if let Some(cand) = parse_marker_block(raw, after_marker) {
+        return u8::try_from(cand.declared).ok();
+    }
+    let digit_end = raw[after_marker..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count()
+        + after_marker;
+    let digits = &raw[after_marker..digit_end];
+    if let Some(count) = parse_bounded_decimal(digits) {
+        return u8::try_from(count).ok();
+    }
+    // Truncated binary tail whose byte 0 was an ASCII digit (e.g. `pdo:9` + `0x32, 0x90`).
+    if digits.len() == 2 && raw.get(digit_end).is_some_and(|b| !b.is_ascii_whitespace()) {
+        return parse_bounded_decimal(&digits[..1]).and_then(|c| u8::try_from(c).ok());
+    }
+    None
+}
+
 pub(super) fn pdo_reply_incomplete(pdos: &[TriggerPdo], raw: &[u8]) -> bool {
     if pdos.is_empty() {
         return true;
     }
-    let lower = String::from_utf8_lossy(raw).to_ascii_lowercase();
-    let Some((_, tail)) = lower.split_once("pdo:") else {
-        return false;
-    };
-    let count: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-    // Zero words are legal EPR padding. Count occupied positions, not visible rows.
-    count
-        .parse::<u8>()
-        .ok()
-        .is_some_and(|count| count > pdos.iter().map(|p| p.position).max().unwrap_or(0))
+    let max_pos = pdos.iter().map(|p| p.position).max().unwrap_or(0);
+    // Zero words are legal EPR padding. Count occupied positions across all updates, not visible rows.
+    pdo_marker_positions(raw)
+        .into_iter()
+        .filter_map(|after_marker| declared_count_at_marker(raw, after_marker))
+        .max()
+        .is_some_and(|count| count > max_pos)
 }
 
 pub(super) fn decode_pd_pdos(pdo: &str, raw: &[u8]) -> Vec<TriggerPdo> {

@@ -3,8 +3,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
 
-binary=$1
-stage=$2
+resolve_path() {
+    local dir base
+    dir=$(dirname -- "$1")
+    base=$(basename -- "$1")
+    printf '%s/%s\n' "$(cd -- "$dir" && pwd -P)" "$base"
+}
+
+binary=$(resolve_path "$1")
+mkdir -p -- "$2"
+stage=$(cd -- "$2" && pwd -P)
 version=$3
 base="$stage/laPower_${version}_$4"
 root="$stage/AppDir"

@@ -70,18 +70,26 @@ pub(super) fn profile(cache: bool) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("app data directory unavailable"))
 }
 
-fn stored(path: &Path) -> io::Result<Value> {
-    match std::fs::read(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(json!({})),
-        Err(e) => Err(e),
-        Ok(bytes) => {
-            let doc: Value = serde_json::from_slice(&bytes)?;
-            if !doc.is_object() {
-                return Err(io::Error::other("invalid settings.json"));
-            }
-            Ok(doc)
-        }
+enum StoredError {
+    Io(io::Error),
+    Invalid(io::Error),
+}
+
+fn read_stored(path: &Path) -> Result<Value, StoredError> {
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(StoredError::Io(e)),
+        Ok(bytes) => bytes,
+    };
+    let doc: Value = match serde_json::from_slice(&bytes) {
+        Ok(doc) => doc,
+        Err(e) => return Err(StoredError::Invalid(e.into())),
+    };
+    if !doc.is_object() {
+        let err = io::Error::other("invalid settings.json");
+        return Err(StoredError::Invalid(err));
     }
+    Ok(doc)
 }
 
 fn merge(default: &mut Value, saved: &Value) {
@@ -121,9 +129,16 @@ impl Preferences {
         ])]);
     }
 
-    pub fn load() -> io::Result<Self> {
-        let doc = stored(&profile(false)?.join("settings.json"))?;
+    fn load_from(path: &Path) -> io::Result<Self> {
+        let doc = match read_stored(path) {
+            Ok(doc) => doc,
+            Err(StoredError::Io(e) | StoredError::Invalid(e)) => return Err(e),
+        };
         Ok(Self::from_saved(&doc["appSettings"]))
+    }
+
+    pub fn load() -> io::Result<Self> {
+        Self::load_from(&profile(false)?.join("settings.json"))
     }
 
     fn from_saved(saved: &Value) -> Self {
@@ -165,11 +180,14 @@ impl Preferences {
         prefs
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        let folder = profile(false)?;
-        std::fs::create_dir_all(&folder)?;
+    fn save_to(&self, folder: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(folder)?;
         let path = folder.join("settings.json");
-        let mut doc = stored(&path)?;
+        let mut doc = match read_stored(&path) {
+            Ok(doc) => doc,
+            Err(StoredError::Invalid(_)) => Value::Object(serde_json::Map::new()),
+            Err(StoredError::Io(e)) => return Err(e),
+        };
         doc["appSettings"] = self.values.clone();
         let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
         {
@@ -180,6 +198,10 @@ impl Preferences {
         tmp.as_file().sync_all()?;
         tmp.persist(path).map_err(|e| e.error)?;
         Ok(())
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        self.save_to(&profile(false)?)
     }
 
     pub fn update_locale(&mut self) {
@@ -364,5 +386,30 @@ mod tests {
             );
             assert!(adjusted.flag("autoSaveRecording"));
         }
+    }
+
+    #[test]
+    fn save_recovers_from_corrupted_or_non_object_settings_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for bad in ["{", "[]", "null", "42"] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(Preferences::load_from(&path).is_err());
+
+            let mut prefs = Preferences::default();
+            prefs.values["language"] = "en".into();
+            prefs.update_locale();
+            prefs.save_to(dir.path()).unwrap();
+
+            let loaded = Preferences::load_from(&path).unwrap();
+            assert_eq!(loaded.locale, "en");
+        }
+
+        std::fs::write(&path, r#"{"extra": 42, "appSettings": {}}"#).unwrap();
+        let prefs = Preferences::default();
+        prefs.save_to(dir.path()).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(raw["extra"], 42);
     }
 }

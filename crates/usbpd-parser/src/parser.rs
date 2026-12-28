@@ -111,6 +111,11 @@ impl Parser {
                 received: u32::from_le_bytes(<[u8; 4]>::try_from(received).unwrap_or_default()),
             });
         }
+        let data = if opts.verify_crc {
+            &data[..data.len() - 4]
+        } else {
+            data
+        };
 
         if opts.sop.is_reset() {
             if !opts.has_context() {
@@ -319,8 +324,9 @@ fn decode(
 /// writing it into `last_pdo` would make the next Request resolve against a stub.
 pub fn is_pdo(msg: &Metadata) -> bool {
     match message_type_of(msg) {
-        Some("Source_Capabilities") => true,
-        Some("EPR_Source_Capabilities") => msg.data_objects().is_some(),
+        Some("Source_Capabilities" | "EPR_Source_Capabilities") => {
+            msg.data_objects().is_some_and(|pdos| !pdos.is_empty())
+        }
         _ => false,
     }
 }
@@ -513,6 +519,36 @@ mod tests {
             },
         );
         assert_eq!(good.field(), "PD");
+        assert_eq!(good.bit_loc(), BitLoc::Bits(0, 47));
+        assert_eq!(good, Parser::new().parse(CAPS, opts()));
+
+        // A 0-byte payload carrying its valid CRC32 (0x00000000) is truncated, not a header.
+        assert!(matches!(
+            Parser::new().try_parse(
+                &[0x00, 0x00, 0x00, 0x00],
+                ParseOptions {
+                    verify_crc: true,
+                    ..Default::default()
+                },
+            ),
+            Err(ParseError::Truncated {
+                field: "Message Header"
+            })
+        ));
+
+        // A truncated Source_Capabilities header + valid CRC32 must not decode CRC bytes as PDO 1.
+        let mut short_caps = vec![0xA1, 0x11];
+        short_caps.extend_from_slice(&crate::crc::crc32(&short_caps).to_le_bytes());
+        assert!(matches!(
+            Parser::new().try_parse(
+                &short_caps,
+                ParseOptions {
+                    verify_crc: true,
+                    ..Default::default()
+                },
+            ),
+            Err(ParseError::Truncated { field: "PDO" })
+        ));
 
         framed[3] ^= 0xFF;
         let bad = Parser::new().parse(
@@ -570,5 +606,27 @@ mod tests {
         let request = parser.parse(REQUEST, opts());
         assert!(is_rdo(&request));
         assert!(!is_pdo(&request));
+
+        // An EPR_Source_Capabilities with an empty Data Block must never overwrite last_pdo.
+        let empty_epr = Metadata::new(
+            "",
+            (0, 0),
+            "PD",
+            vec![
+                Metadata::new(
+                    "",
+                    (0, 15),
+                    "Message Header",
+                    vec![Metadata::new(
+                        "10001",
+                        (4, 0),
+                        "Message Type",
+                        "EPR_Source_Capabilities",
+                    )],
+                ),
+                Metadata::new("", (32, 32), "Data Block", Vec::<Metadata>::new()),
+            ],
+        );
+        assert!(!is_pdo(&empty_epr));
     }
 }

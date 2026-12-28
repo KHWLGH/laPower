@@ -5,6 +5,7 @@ use super::*;
 use crate::desktop::connection::Shutdown;
 use crate::recording::Source;
 use std::io::{Seek, SeekFrom};
+use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
 fn folder() -> io::Result<PathBuf> {
@@ -41,10 +42,11 @@ pub(super) fn scan() -> io::Result<Vec<PathBuf>> {
 }
 
 fn delete(path: &Path) -> io::Result<()> {
-    if path.parent() != Some(folder()?.as_path())
-        || !valid(&name(path))
-        || !path.symlink_metadata()?.is_file()
-    {
+    delete_in(&folder()?, path)
+}
+
+fn delete_in(dir: &Path, path: &Path) -> io::Result<()> {
+    if path.parent() != Some(dir) || !valid(&name(path)) || !path.symlink_metadata()?.is_file() {
         return Err(io::Error::other("invalid recovery path"));
     }
     let guard = File::open(path)?;
@@ -52,7 +54,7 @@ fn delete(path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
-struct Journal {
+pub(super) struct Journal {
     path: PathBuf,
     file: File,
     written: usize,
@@ -60,7 +62,20 @@ struct Journal {
 }
 
 impl Journal {
-    fn checkpoint(previous: Option<Self>, data: &Recording, rewrite: bool) -> io::Result<Self> {
+    pub(super) fn checkpoint(
+        previous: Option<Self>,
+        data: &Recording,
+        rewrite: bool,
+    ) -> io::Result<Self> {
+        Self::checkpoint_in(&folder()?, previous, data, rewrite)
+    }
+
+    fn checkpoint_in(
+        dir: &Path,
+        previous: Option<Self>,
+        data: &Recording,
+        rewrite: bool,
+    ) -> io::Result<Self> {
         match previous {
             Some(mut journal)
                 if !rewrite && journal.source == data.source && journal.written <= data.len() =>
@@ -72,10 +87,11 @@ impl Journal {
             }
             previous => {
                 // Keep the last good file until the new header and every row are durable.
-                let mut next = Self::new(&folder()?, data)?;
-                next.append(data)?;
+                let next = Self::new(dir, data)?;
                 if let Some(old) = previous {
-                    old.discard()?;
+                    if let Err(e) = old.discard_in(dir) {
+                        eprintln!("recovery cleanup: {e}");
+                    }
                 }
                 Ok(next)
             }
@@ -83,21 +99,40 @@ impl Journal {
     }
 
     fn new(folder: &Path, data: &Recording) -> io::Result<Self> {
+        Self::create_with(folder, data, |file| {
+            {
+                let mut writer = BufWriter::with_capacity(256 * 1024, &mut *file);
+                csv::header(&mut writer, data, csv::RECOVERY)?;
+                csv::rows(&mut writer, data, 0, csv::RECOVERY)?;
+                writer.flush()?;
+            }
+            file.sync_all()
+        })
+    }
+
+    fn create_with(
+        folder: &Path,
+        data: &Recording,
+        write: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> io::Result<Self> {
         std::fs::create_dir_all(folder)?;
         let prefix = chrono::Local::now()
             .format("lapower_%Y%m%d_%H%M%S_")
             .to_string();
-        let tmp = tempfile::Builder::new()
+        let mut tmp = tempfile::Builder::new()
             .prefix(&prefix)
             .suffix(".partial.csv")
             .tempfile_in(folder)?;
         fs2::FileExt::try_lock_exclusive(tmp.as_file())?;
-        let (mut file, path) = tmp.keep().map_err(|e| e.error)?;
-        csv::header(&mut file, data, csv::RECOVERY)?;
+        if let Err(err) = write(tmp.as_file_mut()) {
+            let _ = fs2::FileExt::unlock(tmp.as_file());
+            return Err(err);
+        }
+        let (file, path) = tmp.keep().map_err(|e| e.error)?;
         Ok(Self {
             path,
             file,
-            written: 0,
+            written: data.len(),
             source: data.source.clone(),
         })
     }
@@ -117,15 +152,136 @@ impl Journal {
     }
 
     fn discard(self) -> io::Result<()> {
+        self.discard_in(&folder()?)
+    }
+
+    fn discard_in(self, dir: &Path) -> io::Result<()> {
         let Self { file, path, .. } = self;
         drop(file);
-        delete(&path)
+        delete_in(dir, &path)
+    }
+}
+
+struct InFlightState {
+    quit_claimed: bool,
+    finished: bool,
+    epoch: u64,
+    result: Option<io::Result<Journal>>,
+}
+
+struct InFlight {
+    state: Mutex<InFlightState>,
+    done: Condvar,
+}
+
+impl InFlight {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(InFlightState {
+                quit_claimed: false,
+                finished: false,
+                epoch: 0,
+                result: None,
+            }),
+            done: Condvar::new(),
+        }
+    }
+
+    fn complete(&self, epoch: u64, result: io::Result<Journal>) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.epoch = epoch;
+        guard.result = Some(result);
+        guard.finished = true;
+        self.done.notify_all();
+    }
+
+    fn abort(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.finished = true;
+        self.done.notify_all();
+    }
+
+    fn take_for_ui(&self) -> Option<io::Result<Journal>> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.quit_claimed {
+            return None;
+        }
+        guard.result.take()
+    }
+
+    fn claim_for_quit(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.quit_claimed = true;
+    }
+
+    fn wait_for_quit(&self) -> Option<(u64, io::Result<Journal>)> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while !guard.finished {
+            guard = self.done.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        guard.result.take().map(|res| (guard.epoch, res))
+    }
+}
+
+struct InFlightGuard(Option<Arc<InFlight>>);
+
+impl InFlightGuard {
+    fn complete(mut self, epoch: u64, result: io::Result<Journal>) {
+        if let Some(inflight) = self.0.take() {
+            inflight.complete(epoch, result);
+        }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Some(inflight) = self.0.take() {
+            inflight.abort();
+        }
+    }
+}
+
+fn finish_quit_spool(dir: Option<&Path>, spool: State, data: &Recording) {
+    let mut previous = spool.journal;
+    let mut failed = spool.failed;
+    if let Some(inflight) = spool.in_flight {
+        if let Some((completed_epoch, result)) = inflight.wait_for_quit() {
+            match result {
+                Ok(journal) if completed_epoch == spool.epoch => {
+                    previous = Some(journal);
+                }
+                Ok(journal) => {
+                    if let Some(dir) = dir {
+                        if let Err(e) = journal.discard_in(dir) {
+                            eprintln!("recovery cleanup: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("recovery: {e}");
+                    if completed_epoch == spool.epoch {
+                        failed = true;
+                    }
+                }
+            }
+        }
+    }
+    if spool.active && !failed && !data.is_empty() {
+        match dir {
+            Some(dir) => {
+                if let Err(e) = Journal::checkpoint_in(dir, previous, data, spool.rewrite) {
+                    eprintln!("recovery: {e}");
+                }
+            }
+            None => eprintln!("recovery: recovery folder unavailable"),
+        }
     }
 }
 
 #[derive(Default)]
 pub(super) struct State {
     journal: Option<Journal>,
+    in_flight: Option<Arc<InFlight>>,
     last_write: Option<Instant>,
     epoch: u64,
     running: bool,
@@ -160,19 +316,15 @@ impl Desktop {
                     let prefs = this.prefs.clone();
                     let generation = this.connection.generation;
                     let spool = std::mem::take(&mut this.files.spool);
+                    if let Some(inflight) = &spool.in_flight {
+                        inflight.claim_for_quit();
+                    }
                     cx.background_spawn(async move {
                         let drained =
                             connection::drain_capture(generation, &backend, &feed, &prefs);
-                        if spool.active && !spool.failed && !spool.running {
-                            let data = feed.capture.lock().unwrap().data.clone();
-                            if !data.is_empty() {
-                                if let Err(e) =
-                                    Journal::checkpoint(spool.journal, &data, spool.rewrite)
-                                {
-                                    eprintln!("recovery: {e}");
-                                }
-                            }
-                        }
+                        let data = feed.capture.lock().unwrap().data.clone();
+                        let dir = folder().ok();
+                        finish_quit_spool(dir.as_deref(), spool, &data);
                         if let Err(e) =
                             drained.and_then(|d| d.finish(&backend).map_err(|e| prefs.error(&e)))
                         {
@@ -187,6 +339,17 @@ impl Desktop {
             }
         })
         .detach();
+    }
+
+    pub(super) fn attach_spool(&mut self, journal: Journal, cx: &mut Context<Self>) {
+        let state = &mut self.files.spool;
+        state.active = true;
+        state.failed = false;
+        state.rewrite = false;
+        state.last_write = Some(Instant::now());
+        if let Some(old) = state.journal.replace(journal) {
+            self.remove_journal(old, cx);
+        }
     }
 
     pub(in crate::desktop) fn start_spool(&mut self) {
@@ -237,13 +400,29 @@ impl Desktop {
         let epoch = state.epoch;
         let existing = state.journal.take();
         let data = self.data.clone();
+        let inflight = Arc::new(InFlight::new());
+        state.in_flight = Some(inflight.clone());
         state.running = true;
         state.last_write = Some(Instant::now());
+        let bg = InFlightGuard(Some(inflight.clone()));
         self.work_quiet(
             cx,
-            move || Journal::checkpoint(existing, &data, rewrite),
-            move |this, result, cx| {
+            move || {
+                let result = Journal::checkpoint(existing, &data, rewrite);
+                bg.complete(epoch, result);
+            },
+            move |this, (), cx| {
+                let Some(result) = inflight.take_for_ui() else {
+                    return;
+                };
                 let state = &mut this.files.spool;
+                if state
+                    .in_flight
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &inflight))
+                {
+                    state.in_flight = None;
+                }
                 state.running = false;
                 match result {
                     Ok(journal) if state.epoch == epoch => state.journal = Some(journal),
@@ -305,6 +484,7 @@ impl Desktop {
         let old = std::mem::take(&mut self.files.spool);
         self.files.spool.epoch = old.epoch + 1;
         self.files.spool.running = old.running;
+        self.files.spool.in_flight = old.in_flight;
         if let Some(journal) = old.journal {
             self.remove_journal(journal, cx);
         }
@@ -412,8 +592,12 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{csv, File, Journal, Recording};
+    use super::{
+        csv, finish_quit_spool, Arc, File, InFlight, InFlightGuard, Journal, Recording, State,
+    };
     use crate::recording::Point;
+    use std::io::{self, Write};
+    use std::sync::mpsc;
 
     #[test]
     fn recovery_tail_is_synced_once_and_preserves_pause_boundaries() {
@@ -429,7 +613,8 @@ mod tests {
         };
         data.push(sample);
         let journal = Journal::new(directory.path(), &data).unwrap();
-        let journal = Journal::checkpoint(Some(journal), &data, false).unwrap();
+        let journal =
+            Journal::checkpoint_in(directory.path(), Some(journal), &data, false).unwrap();
         let path = journal.path.clone();
         let other = File::open(&path).unwrap();
         assert!(fs2::FileExt::try_lock_exclusive(&other).is_err());
@@ -440,8 +625,9 @@ mod tests {
         sample.wall_ms += 3_000.;
         data.push(sample);
         data.markers_mut().insert(1, "tail".into());
-        let journal = Journal::checkpoint(Some(journal), &data, false).unwrap();
-        drop(Journal::checkpoint(Some(journal), &data, false).unwrap());
+        let journal =
+            Journal::checkpoint_in(directory.path(), Some(journal), &data, false).unwrap();
+        drop(Journal::checkpoint_in(directory.path(), Some(journal), &data, false).unwrap());
         let bytes = std::fs::read(path).unwrap();
         assert!(bytes.starts_with(b"SUM,000000000002\n"));
         let saved = csv::read(bytes.as_slice(), true).unwrap();
@@ -451,5 +637,112 @@ mod tests {
         assert_eq!(saved.at(1).magnitude, sample.magnitude);
         assert_eq!(saved.at(1).segment, 2.);
         assert_eq!(saved.summary.energy.wh, 0.);
+    }
+
+    #[test]
+    fn failed_journal_creation_leaves_no_partial_file_and_old_discard_error_is_nonfatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = Recording::default();
+        data.push(Point {
+            x: 0.,
+            wall_ms: 1_700_000_000_000.,
+            values: [5., 1., 5., f64::NAN, 0., 0., 0., 0.],
+            interval_ms: 10.,
+            segment: 1.,
+            magnitude: f64::NAN,
+        });
+
+        let failed = Journal::create_with(dir.path(), &data, |file| {
+            file.write_all(b"partial")?;
+            Err(io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        // Normal rewrite replaces the old recovery file once the new one is durable.
+        let first = Journal::new(dir.path(), &data).unwrap();
+        let first_path = first.path.clone();
+        data.markers_mut().insert(0, "marked".into());
+        let second = Journal::checkpoint_in(dir.path(), Some(first), &data, true).unwrap();
+        assert_ne!(second.path, first_path);
+        assert!(!first_path.exists());
+        assert!(second.path.exists());
+        drop(second);
+
+        // A failing discard of the old journal must not fail the checkpoint after `next` synced.
+        let other_dir = tempfile::tempdir().unwrap();
+        let old = Journal::new(other_dir.path(), &data).unwrap();
+        let next = Journal::checkpoint_in(dir.path(), Some(old), &data, true).unwrap();
+        assert!(next.path.exists());
+        let next_path = next.path.clone();
+        drop(next);
+        let saved = csv::read(std::fs::read(next_path).unwrap().as_slice(), true).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved.markers[&0], "marked");
+    }
+
+    #[test]
+    fn quit_waits_for_in_flight_spool_and_checkpoints_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut initial = Recording::default();
+        let first = Point {
+            x: 0.,
+            wall_ms: 1_700_000_000_000.,
+            values: [5., 1., 5., f64::NAN, 0., 0., 0., 0.],
+            interval_ms: 10.,
+            segment: 1.,
+            magnitude: f64::NAN,
+        };
+        initial.push(first);
+        let mut final_data = initial.clone();
+        final_data.push(Point {
+            x: 0.01,
+            wall_ms: 1_700_000_000_010.,
+            ..first
+        });
+        final_data.markers_mut().insert(1, "quit-tail".into());
+
+        let inflight = Arc::new(InFlight::new());
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let bg_dir = dir.path().to_path_buf();
+        let bg_guard = InFlightGuard(Some(inflight.clone()));
+        let bg_data = initial.clone();
+        let spool_thread = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            let result = Journal::checkpoint_in(&bg_dir, None, &bg_data, false);
+            bg_guard.complete(1, result);
+        });
+
+        started_rx.recv().unwrap();
+        inflight.claim_for_quit();
+        let spool = State {
+            in_flight: Some(inflight.clone()),
+            epoch: 1,
+            running: true,
+            active: true,
+            ..Default::default()
+        };
+        let quit_dir = dir.path().to_path_buf();
+        let quit_thread = std::thread::spawn(move || {
+            finish_quit_spool(Some(&quit_dir), spool, &final_data);
+        });
+
+        assert!(inflight.take_for_ui().is_none());
+        release_tx.send(()).unwrap();
+        spool_thread.join().unwrap();
+        quit_thread.join().unwrap();
+
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1);
+        let bytes = std::fs::read(&files[0]).unwrap();
+        assert!(bytes.starts_with(b"SUM,000000000002\n"));
+        let saved = csv::read(bytes.as_slice(), true).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.markers[&1], "quit-tail");
     }
 }

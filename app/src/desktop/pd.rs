@@ -10,6 +10,8 @@ use serde::ser::{SerializeMap, Serializer};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Write};
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -159,6 +161,62 @@ impl Messages {
     }
 }
 
+#[derive(Clone, Copy)]
+struct VisibleRow {
+    index: usize,
+    number: Option<NonZeroUsize>,
+}
+
+#[derive(Default)]
+struct Projection {
+    rows: Vec<VisibleRow>,
+    count: usize,
+    pending_divider: Option<usize>,
+}
+
+impl Projection {
+    fn clear(&mut self) {
+        self.rows.clear();
+        self.count = 0;
+        self.pending_divider = None;
+    }
+
+    fn extend(&mut self, log: &Messages, range: Range<usize>, filter: &str, hide_crc: bool) {
+        for i in range {
+            let event = &log.get(i).event;
+            if event.divider {
+                if self.count == 0 {
+                    continue;
+                }
+                if filter.is_empty() {
+                    if self.rows.last().is_some_and(|row| row.number.is_some()) {
+                        self.rows.push(VisibleRow {
+                            index: i,
+                            number: None,
+                        });
+                    }
+                } else {
+                    self.pending_divider = Some(i);
+                }
+                continue;
+            }
+            if matches(event, filter, hide_crc) {
+                if let Some(divider) = self.pending_divider.take() {
+                    self.rows.push(VisibleRow {
+                        index: divider,
+                        number: None,
+                    });
+                }
+                self.count += 1;
+                self.rows.push(VisibleRow {
+                    index: i,
+                    number: NonZeroUsize::new(self.count),
+                });
+            }
+        }
+    }
+}
+
 pub(super) struct Analysis {
     pub generation: u64,
     pub log: Messages,
@@ -173,7 +231,7 @@ pub(super) struct Analysis {
     // Store both the row boundary and the count. Dividers do not count as buffered messages.
     frozen: Option<(usize, usize)>,
     projected: usize,
-    visible: Vec<usize>,
+    visible: Projection,
     layout_key: (bool, i32),
     revision: u64,
     selected: Option<usize>,
@@ -199,7 +257,7 @@ impl Default for Analysis {
             autoscroll: true,
             frozen: None,
             projected: 0,
-            visible: Vec::new(),
+            visible: Projection::default(),
             layout_key: (false, 100),
             revision: 0,
             selected: None,
@@ -234,7 +292,7 @@ fn display_type(kind: &str) -> String {
 
 fn matches(event: &PdEvent, filter: &str, hide_crc: bool) -> bool {
     if event.divider {
-        return true;
+        return false;
     }
     let kind = event.msg_type.as_deref().unwrap_or("");
     if hide_crc && kind.eq_ignore_ascii_case("GoodCRC") {
@@ -265,14 +323,12 @@ impl Analysis {
 
     fn update_projection(&mut self) {
         let len = self.frozen.map_or(self.log.len, |(row, _)| row);
-        let prev = self.visible.len();
-        for i in self.projected..len {
-            if matches(&self.log.get(i).event, &self.filter, self.hide_crc) {
-                self.visible.push(i);
-            }
-        }
+        let prev = self.visible.rows.len();
+        let range = self.projected..len;
+        let visible = &mut self.visible;
+        visible.extend(&self.log, range, &self.filter, self.hide_crc);
         self.projected = len;
-        let next = self.visible.len();
+        let next = self.visible.rows.len();
         if next != prev {
             if prev == 0 {
                 self.scroll.reset_with_uniform_height(next, px(26.));
@@ -420,21 +476,20 @@ impl Desktop {
         self.work(
             cx,
             move || {
-                (0..end)
-                    .filter(|i| matches(&snapshot.get(*i).event, &filter, hide_crc))
-                    .collect::<Vec<_>>()
+                let mut visible = Projection::default();
+                visible.extend(&snapshot, 0..end, &filter, hide_crc);
+                visible
             },
             move |this, visible, cx| {
                 if revision != this.pd.revision {
                     return;
                 }
+                let count = visible.rows.len();
                 this.pd.visible = visible;
-                this.pd
-                    .scroll
-                    .reset_with_uniform_height(this.pd.visible.len(), px(26.));
+                this.pd.scroll.reset_with_uniform_height(count, px(26.));
                 this.pd.projected = end;
                 this.pd.update_projection();
-                if this.pd.autoscroll && !this.pd.visible.is_empty() {
+                if this.pd.autoscroll && !this.pd.visible.rows.is_empty() {
                     this.pd.scroll.scroll_to_end();
                 }
                 cx.notify();
@@ -599,9 +654,10 @@ fn legacy_summary(item: &mut PdImportEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::{pd_capture, Messages, PAGE};
+    use super::{pd_capture, Messages, PdEvent, PdImportEvent, Projection, PAGE};
     use serde_json::json;
-    use std::sync::Mutex;
+    use std::num::NonZeroUsize;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn export_finishes_a_fixed_horizon_without_leaking_future_or_retired_messages() {
@@ -668,5 +724,57 @@ mod tests {
         let (_, saved) = pd_capture::import_from_reader(&bytes[..], generation).unwrap();
         assert_eq!(saved[0].meta, messages.get(0).meta);
         assert!(saved[1].event.divider);
+    }
+
+    #[test]
+    fn projection_excludes_orphan_dividers_and_keeps_message_numbers_contiguous() {
+        let mut messages = Messages::default();
+        let make = |t: u64, seq: u64, msg_type: &str| PdImportEvent {
+            event: Arc::new(PdEvent {
+                t,
+                gen: 1,
+                seq: Some(seq),
+                sop: Some("SOP".into()),
+                msg_type: Some(msg_type.into()),
+                ..Default::default()
+            }),
+            meta: None,
+        };
+        messages.push(make(1, 0, "GoodCRC"));
+        messages.divider(1, 2);
+        messages.push(make(3, 1, "Source_Capabilities"));
+        messages.push(make(4, 2, "Request"));
+        messages.divider(1, 5);
+        messages.push(make(6, 3, "GoodCRC"));
+        messages.divider(1, 7);
+        messages.push(make(8, 4, "Accept"));
+        messages.divider(1, 9);
+
+        let mut visible = Projection::default();
+        visible.extend(&messages, 0..messages.len, "", true);
+        let numbers: Vec<Option<usize>> = visible
+            .rows
+            .iter()
+            .map(|r| r.number.map(NonZeroUsize::get))
+            .collect();
+        assert_eq!(numbers, vec![Some(1), Some(2), None, Some(3), None]);
+
+        visible.clear();
+        visible.extend(&messages, 0..messages.len, "zzzzz", true);
+        assert!(visible.rows.is_empty());
+
+        visible.clear();
+        visible.extend(&messages, 0..messages.len, "source", true);
+        assert_eq!(visible.rows.len(), 1);
+        assert_eq!(visible.rows[0].number.map(NonZeroUsize::get), Some(1));
+
+        visible.clear();
+        visible.extend(&messages, 0..messages.len, "", false);
+        let all_numbers: Vec<usize> = visible
+            .rows
+            .iter()
+            .filter_map(|r| r.number.map(NonZeroUsize::get))
+            .collect();
+        assert_eq!(all_numbers, vec![1, 2, 3, 4, 5]);
     }
 }

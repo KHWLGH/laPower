@@ -64,6 +64,19 @@ pub(super) fn stage(
     Ok(tmp)
 }
 
+fn ensure_extension(path: PathBuf, ext: &str) -> (PathBuf, bool) {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    {
+        return (path, false);
+    }
+    let mut os = path.into_os_string();
+    os.push(".");
+    os.push(ext);
+    (PathBuf::from(os), true)
+}
+
 fn commit(tmp: NamedTempFile, path: &Path, overwrite: bool) -> io::Result<()> {
     if overwrite {
         tmp.persist(path)
@@ -210,31 +223,49 @@ impl Desktop {
         }
         let signed = self.prefs.flag("signedCurrent");
         let restore = request.recovery.then(|| path.clone());
+        let spool_enabled = request.recovery && self.prefs.flag("recordingTempSpool");
         self.work(
             cx,
             move || {
                 let file = File::open(path)
                     .map_err(|e| AppError::new("csvImportFailed", e.to_string()))?;
-                csv::read(BufReader::with_capacity(1024 * 1024, file), signed)
+                let data = csv::read(BufReader::with_capacity(1024 * 1024, file), signed)?;
+                let journal =
+                    spool_enabled.then(|| recovery::Journal::checkpoint(None, &data, false));
+                Ok::<_, AppError>((data, journal))
             },
             move |this, result, cx| {
                 this.files.importing = false;
                 match result {
-                    Ok(data) => {
+                    Ok((data, journal)) => {
                         let count = data.len();
                         this.replace_data(data, cx);
-                        this.alert(
-                            this.t("csvImported").replace("{count}", &count.to_string()),
-                            cx,
-                        );
+                        let mut message =
+                            this.t("csvImported").replace("{count}", &count.to_string());
                         if let Some(path) = restore {
                             this.page = Page::Monitor;
                             this.set("activeView", Page::Monitor.key(), cx);
-                            if let Some(id) = this.files.recoveries.iter().position(|p| *p == path)
-                            {
-                                this.delete_recovery(id, cx);
+                            match journal {
+                                Some(Ok(journal)) => {
+                                    this.attach_spool(journal, cx);
+                                    if let Some(id) =
+                                        this.files.recoveries.iter().position(|p| *p == path)
+                                    {
+                                        this.delete_recovery(id, cx);
+                                    }
+                                }
+                                Some(Err(e)) => {
+                                    message.push('\n');
+                                    message.push_str(
+                                        &this
+                                            .t("spoolWriteFailed")
+                                            .replace("{detail}", &e.to_string()),
+                                    );
+                                }
+                                None => {}
                             }
                         }
+                        this.alert(message, cx);
                     }
                     Err(e) => this.alert(this.prefs.error(&e), cx),
                 }
@@ -313,13 +344,7 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             let mut paths = None;
             if let Some(chosen) = dialog.save_file().await {
-                let mut target = chosen.path().to_owned();
-                let renamed = !target
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(ext));
-                if renamed {
-                    target.set_extension(ext);
-                }
+                let (target, renamed) = ensure_extension(chosen.path().to_owned(), ext);
                 let partner = both.then(|| target.with_extension("pd.json"));
                 let Ok(snapshot) = this.update(cx, |this, _| this.export_snapshot(pd || both))
                 else {
@@ -468,8 +493,28 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{commit, stage};
+    use super::{commit, ensure_extension, stage};
     use std::io::{self, Write};
+    use std::path::PathBuf;
+
+    #[test]
+    fn ensure_extension_preserves_dots_in_filename() {
+        let (path, renamed) = ensure_extension(PathBuf::from("charger_20.0V"), "csv");
+        assert!(renamed);
+        assert_eq!(path, PathBuf::from("charger_20.0V.csv"));
+        assert_eq!(
+            path.with_extension("pd.json"),
+            PathBuf::from("charger_20.0V.pd.json")
+        );
+
+        let (path, renamed) = ensure_extension(PathBuf::from("PD3.1_test"), "json");
+        assert!(renamed);
+        assert_eq!(path, PathBuf::from("PD3.1_test.json"));
+
+        let (path, renamed) = ensure_extension(PathBuf::from("report.CSV"), "csv");
+        assert!(!renamed);
+        assert_eq!(path, PathBuf::from("report.CSV"));
+    }
 
     #[test]
     fn failed_writes_and_unconfirmed_replacements_preserve_the_destination() {

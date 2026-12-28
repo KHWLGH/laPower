@@ -137,6 +137,12 @@ impl Desktop {
                         cx,
                         move |this, i, cx| {
                             if i == selected {
+                                if key == "triggerHistoryCommandFilter"
+                                    && i == 0
+                                    && !this.protocol.command_filter.is_empty()
+                                {
+                                    this.protocol.command_filter.clear();
+                                }
                                 return;
                             }
                             match key {
@@ -476,11 +482,11 @@ impl Desktop {
             };
         }
         if matches!(mode, "pd" | "ufcs" | "qc3" | "scp" | "vfcp") {
-            return self
-                .value("voltage", cx)
-                .parse::<u32>()
-                .ok()
-                .or(Some(self.protocol.voltage));
+            return if self.fields.contains_key("voltage") {
+                self.value("voltage", cx).parse::<u32>().ok()
+            } else {
+                Some(self.protocol.voltage)
+            };
         }
         None
     }
@@ -494,12 +500,12 @@ impl Desktop {
         let field_w = if compact_fields { 78. } else { 96. };
         let pos_w = if compact_fields { 52. } else { 60. };
 
-        let fixed = self
-            .value("position", cx)
-            .parse::<u8>()
-            .ok()
-            .and_then(|pos| self.protocol.fixed_pdo(pos))
-            .cloned();
+        let position = if self.fields.contains_key("position") {
+            self.value("position", cx).parse::<u8>().ok()
+        } else {
+            Some(self.protocol.position)
+        };
+        let fixed = position.and_then(|p| self.protocol.fixed_pdo(p).cloned());
         let target_mv = self.target_voltage_mv(fixed.as_ref(), cx);
         let hv_epr = target_mv.filter(|&mv| mv > 20_000);
 

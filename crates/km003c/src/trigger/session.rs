@@ -267,11 +267,16 @@ fn ensure_protocol(
     on_line: &mut dyn FnMut(&str),
 ) -> Result<String> {
     if wanted == "pd" {
-        // PD recovery belongs to the caller: one entry per complete PDM reopen,
-        // with no hidden Reset/retry that can overrun the caller's ACK deadline.
-        let reply = ensure_pd_entry(mode, || {
-            send_stream(cdc, serial, "entry pd", pdm_open, on_line)
-        })?;
+        // Switching out of another active protocol needs a reset first; PD entry
+        // itself still runs once with no hidden retry loop behind the caller.
+        let mut ctx = (cdc, on_line);
+        let reply = ensure_pd_protocol(
+            &mut ctx,
+            mode,
+            |ctx, mode| reset_module(ctx.0, serial, mode, pdm_open, ctx.1),
+            |ctx| send_stream(ctx.0, serial, "entry pd", pdm_open, ctx.1),
+        )?;
+        let (cdc, _) = ctx;
         if !reply.is_empty() {
             cdc.stop.sleep(Duration::from_millis(300))?;
         }
@@ -306,6 +311,21 @@ fn ensure_protocol(
     *mode = Some(wanted.to_string());
     cdc.stop.sleep(Duration::from_millis(300))?;
     Ok(resp)
+}
+
+pub(super) fn ensure_pd_protocol<C>(
+    ctx: &mut C,
+    mode: &mut Option<String>,
+    reset: impl FnOnce(&mut C, &mut Option<String>) -> Result<()>,
+    send_entry: impl FnOnce(&mut C) -> Result<String>,
+) -> Result<String> {
+    if mode.as_deref() == Some("pd") {
+        return Ok(String::new());
+    }
+    if mode.is_some() {
+        reset(ctx, mode)?;
+    }
+    ensure_pd_entry(mode, || send_entry(ctx))
 }
 
 pub(super) fn ensure_pd_entry(
@@ -641,9 +661,7 @@ fn run_trigger(
                 String::new()
             };
             let response = send_stream(cdc, serial, &s, ready, on_line)?;
-            // An earlier "PD ready" must not hide an empty/rejected PDO response.
-            ensure_action_reply(&response).with_context(|| format!("KM003 请求失败：{s}"))?;
-            join_text(&[entry, preparation, response])
+            finalize_pd_req(entry, preparation, response, &s)?
         }
         TriggerCommand::PdCmd { cmd } => then_follow(
             cdc,
@@ -807,14 +825,23 @@ fn run_trigger(
 
     if matches!(
         cmd,
-        TriggerCommand::PdmOpen { .. }
-            | TriggerCommand::PdmClose
-            | TriggerCommand::PdmSet { .. }
-            | TriggerCommand::PdReq { .. }
+        TriggerCommand::PdmOpen { .. } | TriggerCommand::PdmClose | TriggerCommand::PdmSet { .. }
     ) {
         ensure_trigger_reply(&message)?;
     }
     Ok(pack(message))
+}
+
+pub(super) fn finalize_pd_req(
+    entry: String,
+    preparation: String,
+    response: String,
+    command: &str,
+) -> Result<String> {
+    // An earlier "PD ready" must not hide an empty/rejected PDO response,
+    // and a retry diagnostic from `preparation` must not reject a confirmed request.
+    ensure_action_reply(&response).with_context(|| format!("KM003 请求失败：{command}"))?;
+    Ok(join_text(&[entry, preparation, response]))
 }
 
 #[derive(Debug)]

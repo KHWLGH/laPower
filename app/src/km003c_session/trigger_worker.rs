@@ -4,7 +4,7 @@
 //! Background CDC trigger worker thread for POWER-Z meters.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -52,12 +52,20 @@ pub(crate) struct TriggerReply {
     pub(crate) outcome: TriggerOutcome,
     pub(crate) transcript: String,
     pub(crate) transcript_truncated: bool,
+    pub(super) pdm_epoch: u64,
+    pub(super) current_pdm_epoch: Arc<AtomicU64>,
+}
+
+impl TriggerReply {
+    pub(crate) fn pdm_stale(&self) -> bool {
+        self.current_pdm_epoch.load(Ordering::Acquire) != self.pdm_epoch
+    }
 }
 
 /// Handles the trigger commands need, kept outside the device slot so a draining stream
 /// never blocks a cancel.
 pub(crate) struct Km003cControl {
-    pub(super) generation: u64,
+    pub(crate) generation: u64,
     pub(super) tx: mpsc::Sender<TriggerMsg>,
     pub(super) busy: Arc<AtomicBool>,
     pub(super) cancel: Arc<AtomicBool>,
@@ -81,6 +89,7 @@ pub(super) fn trigger_loop(
     pdo_cache: PdoCache,
     feed: Arc<Feed>,
     generation: u64,
+    pdm_epoch: Arc<AtomicU64>,
 ) {
     while running.load(Ordering::Acquire) {
         match rx.recv_timeout(TRIGGER_IDLE) {
@@ -102,14 +111,18 @@ pub(super) fn trigger_loop(
                     },
                     &mut |report| notify(TriggerUpdate::Detection(Box::new(report.clone()))),
                 );
+                let epoch = pdm_epoch.load(Ordering::Acquire);
                 let _ = reply.send(TriggerReply {
                     outcome,
                     transcript: transcript.lines.into_iter().collect::<Vec<_>>().join("\n"),
                     transcript_truncated: transcript.truncated,
+                    pdm_epoch: epoch,
+                    current_pdm_epoch: Arc::clone(&pdm_epoch),
                 });
             }
             Ok(TriggerMsg::DropCdc) => {
                 if session.drop_cdc() {
+                    pdm_epoch.fetch_add(1, Ordering::AcqRel);
                     feed.send(Notice::PdmClosed { generation });
                 }
             }
